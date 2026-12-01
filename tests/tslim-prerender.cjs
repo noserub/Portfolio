@@ -27,14 +27,27 @@ const html = htmlForRoute(template, publicRow, site);
 assert.equal(publicRow.path, canonical);
 assert.equal(publicRow.slug, project.slug);
 assert.equal(html.match(/<h1>/g).length, 1);
-for (const text of ['<h2>Overview</h2>', '<h3>Design</h3>', 'Lead Interaction Designer', '65% fewer use errors']) {
+for (const text of ['<h2>Overview</h2>', '<h3>Design</h3>', 'Lead Interaction Designer']) {
   assert.ok(html.includes(text));
 }
-assert.ok(html.includes('$&amp; &lt;/script&gt;'));
+const escapedHtml = htmlForRoute(template, { ...publicRow, description: project.description }, site);
+assert.ok(escapedHtml.includes('$&amp; &lt;/script&gt;'));
 assert.doesNotMatch(html, /Hidden (?:legacy|JSON) copy|<script>alert/);
 const schemas = [...html.matchAll(/data-prerendered-case-study="[^"]+">(.*?)<\/script>/g)].map((match) => JSON.parse(match[1]));
 assert.deepEqual(schemas.map((schema) => schema['@type']), ['Article', 'BreadcrumbList']);
 assert.equal(schemas[0].url, site + canonical);
+assert.equal(schemas[0].about.creator.name, 'Brian Bureson');
+const credit = require('../src/data/tslim-design-credit.json');
+const overviewRow = selectTslimProject([{
+  ...project, caseStudyContent: '# Overview\n\n' + credit.previousOverview + '\n\n**Mission**\nOriginal mission',
+}], [], production);
+const overviewHtml = htmlForRoute(template, overviewRow, site);
+assert.match(overviewHtml, /<h2>Overview<\/h2>\s*<p>I’m Brian Bureson/);
+assert.match(overviewHtml, /including Jason Farnan/);
+assert.match(overviewHtml, /Original mission/);
+assert.doesNotMatch(overviewHtml, /Who designed the original/);
+assert.match(html, /<title>Original t:slim UX designer/);
+
 assert.deepEqual(redirects.find(({ source }) => source === alias), {
   source: alias, destination: canonical, permanent: true,
 });

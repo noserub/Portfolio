@@ -1,3 +1,4 @@
+import tslimCredit from '../../data/tslim-design-credit.json';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { motion } from "motion/react";
 import { supabase } from '../../lib/supabaseClient';
@@ -999,9 +1000,13 @@ export function ClassicProjectDetail({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.projectType, editedProjectType]); // project_type is snake_case version, projectType is camelCase
-  const [caseStudyContent, setCaseStudyContent] = useState(
-    project.caseStudyContent || (project as any).case_study_content || "Add your detailed case study content here. Describe the challenge, process, solution, and results."
-  );
+  const [caseStudyContent, setCaseStudyContent] = useState(() => {
+    const content = project.caseStudyContent || (project as any).case_study_content ||
+      "Add your detailed case study content here. Describe the challenge, process, solution, and results.";
+    return project.id === tslimCredit.projectId
+      ? content.replace(tslimCredit.previousOverview, tslimCredit.overview)
+      : content;
+  });
   const [caseStudyImages, setCaseStudyImages] = useState(() => {
     // Handle both camelCase and snake_case formats
     const camelCaseImages = project.caseStudyImages;

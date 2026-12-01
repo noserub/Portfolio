@@ -1,0 +1,18 @@
+{
+  "projectId": "068a8e5d-c247-47e6-a247-105fe25ea250",
+  "slug": "tslim-insulin-pump",
+  "title": "Original t:slim UX designer | Brian Bureson",
+  "description": "Brian Bureson was the original product and interaction designer for Tandem Diabetes Care’s t:slim insulin pump and hired its first internal design team.",
+  "creativeWork": {
+    "@type": "CreativeWork",
+    "name": "Original t:slim insulin pump user experience and interface design",
+    "creator": {
+      "@type": "Person",
+      "@id": "https://www.bureson.com/#person",
+      "name": "Brian Bureson",
+      "url": "https://www.bureson.com/"
+    }
+  },
+  "previousOverview": "As the first product designer at Tandem, I defined the UX and design strategy for the t:slim insulin pump, the first touchscreen insulin pump on the market. This FDA-cleared, award-winning device redefined design and usability in the diabetes tech industry and became Tandem’s flagship product, helping propel the company from startup to IPO.",
+  "overview": "I’m Brian Bureson, the original product and interaction designer for Tandem Diabetes Care’s t:slim insulin pump. As Tandem’s first product designer, I defined the UX and design strategy, interface, and interaction models for the original t:slim. I hired and led Tandem’s first internal design team, including Jason Farnan. I’m a named inventor on nine U.S. patents related to the t:slim insulin pump.\n\nTandem announced [FDA clearance in November 2011](https://investor.tandemdiabetes.com/news-releases/news-release-details/tandem-diabetes-care-announces-fda-clearance-tslimtm-insulin) and [commercial launch in June 2012](https://investor.tandemdiabetes.com/news-releases/news-release-details/tandem-diabetes-caretm-launches-tslimtm-insulin-delivery-system). The t:slim became Tandem’s flagship product, helping propel the company from startup to IPO."
+}

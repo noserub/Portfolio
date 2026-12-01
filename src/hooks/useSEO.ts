@@ -1,3 +1,4 @@
+import tslimCredit from '../data/tslim-design-credit.json';
 import { useEffect } from 'react';
 import {
   getSEOData,
@@ -133,7 +134,12 @@ export function useCaseStudySEO(
       try {
         const seoData = await loadSEODataFromSupabase();
         if (isCancelled) return;
-        const caseStudySEO = await loadCaseStudySEOFromSupabase(caseStudyId, caseStudyTitle);
+        const storedSEO = await loadCaseStudySEOFromSupabase(caseStudyId, caseStudyTitle);
+        const caseStudySEO = caseStudyId === tslimCredit.projectId
+          ? { ...storedSEO, title: tslimCredit.title, description: tslimCredit.description,
+              ogTitle: tslimCredit.title, ogDescription: tslimCredit.description,
+              twitterTitle: tslimCredit.title, twitterDescription: tslimCredit.description }
+          : storedSEO;
         if (isCancelled) return;
 
         const slug = canonicalProjectSlug(slugFromProjectTitle(caseStudyTitle || ''));
@@ -165,7 +171,10 @@ export function useCaseStudySEO(
           articleExtras.dateModified = meta.updatedAt;
         }
 
-        schemas.push(generateArticleSchema(caseStudySEO, seoData.sitewide, articleExtras));
+        schemas.push({
+          ...generateArticleSchema(caseStudySEO, seoData.sitewide, articleExtras),
+          ...(caseStudyId === tslimCredit.projectId && { about: tslimCredit.creativeWork }),
+        });
         
         // Breadcrumbs
         const breadcrumbs = [
@@ -185,7 +194,12 @@ export function useCaseStudySEO(
         console.error('❌ SEO: Error applying case study SEO:', error);
         // Final fallback to local data for resilience
         const localSeoData = getSEOData();
-        const localCaseStudySEO = getCaseStudySEO(caseStudyId, caseStudyTitle);
+        const storedSEO = getCaseStudySEO(caseStudyId, caseStudyTitle);
+        const localCaseStudySEO = caseStudyId === tslimCredit.projectId
+          ? { ...storedSEO, title: tslimCredit.title, description: tslimCredit.description,
+              ogTitle: tslimCredit.title, ogDescription: tslimCredit.description,
+              twitterTitle: tslimCredit.title, twitterDescription: tslimCredit.description }
+          : storedSEO;
         const slug = canonicalProjectSlug(slugFromProjectTitle(caseStudyTitle || ''));
         const canonicalUrl = slug === TSLIM_PROJECT_SLUG
           ? `${normalizeSiteUrlForSeo(localSeoData.sitewide.siteUrl)}/project/${slug}`

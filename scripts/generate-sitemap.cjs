@@ -24,6 +24,7 @@ const {
 
 const ROOT = process.cwd();
 const distDir = path.join(ROOT, 'dist');
+const tslimCredit = require('../src/data/tslim-design-credit.json');
 const TSLIM_SLUG = projectRouteAliases['tandem-diabetes-care'];
 const TSLIM_PATH = `/project/${TSLIM_SLUG}`;
 
@@ -193,8 +194,12 @@ function selectTslimProject(liveProjects, snapshotProjects, { verified, snapshot
   return {
     ...project,
     title: 't:slim insulin pump',
+    description: tslimCredit.description,
     path: TSLIM_PATH,
-    prerenderedBody: renderCaseStudyBody(project),
+    prerenderedBody: renderCaseStudyBody({
+      ...project,
+      caseStudyContent: project.caseStudyContent.replace(tslimCredit.previousOverview, tslimCredit.overview),
+    }),
   };
 }
 
@@ -544,7 +549,7 @@ function metadataForRoute(route, baseUrl) {
       ? `Case study from ${DEFAULT_AUTHOR}'s product design portfolio: ${projectTitle}.`
       : HOME_DESCRIPTION);
   return {
-    title: `${projectTitle} · ${DEFAULT_AUTHOR}`,
+    title: route.path === TSLIM_PATH ? tslimCredit.title : `${projectTitle} · ${DEFAULT_AUTHOR}`,
     ogTitle: projectTitle,
     description,
     ogDescription: description,
@@ -676,6 +681,7 @@ function htmlForRoute(baseHtml, route, baseUrl) {
         url: meta.canonical,
         mainEntityOfPage: meta.canonical,
         author: { '@id': `${baseUrl}/#person` },
+        ...(route.path === TSLIM_PATH && { about: tslimCredit.creativeWork }),
         ...(meta.publishedTime && { datePublished: meta.publishedTime }),
         ...(route.lastmod && { dateModified: route.lastmod }),
       },
