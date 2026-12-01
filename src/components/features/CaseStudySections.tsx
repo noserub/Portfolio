@@ -401,7 +401,7 @@ function KeyDecisionCard({
         style={{ background: gradient }}
       />
       <div className="relative z-10 flex flex-col">
-        <h3 className="text-lg mb-3">{title}</h3>
+        <h3 className="case-study-card-title text-lg mb-3">{title}</h3>
         <div
           ref={bodyRef}
           className={cn(
@@ -2211,7 +2211,7 @@ export function CaseStudySections({
                             />
                           </div>
                         ) : (
-                          <h3 className="text-lg flex-1">{cardSection.title}</h3>
+                          <h3 className="case-study-card-title text-lg flex-1">{cardSection.title}</h3>
                         )}
                         {isEditMode && editingSection !== cardSection.id && (
                           <div className="flex gap-1.5">
@@ -2547,7 +2547,7 @@ export function CaseStudySections({
                         <SubIcon className="w-5 h-5" />
                       </motion.div>
                     )}
-                    <h3 className="m-0 min-w-0 flex-1 text-left text-lg font-semibold leading-tight">
+                    <h3 className="case-study-card-title m-0 min-w-0 flex-1 text-left text-lg font-semibold leading-tight">
                       {subsection.title}
                     </h3>
                   </div>
@@ -2570,7 +2570,7 @@ export function CaseStudySections({
             >
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
-                <h2>{section.title}</h2>
+                <h2 className="case-study-section-title">{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 flex-wrap">
                     {truncationControl}
@@ -2718,7 +2718,7 @@ export function CaseStudySections({
             >
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
-                <h2>{section.title}</h2>
+                <h2 className="case-study-section-title">{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 items-center flex-wrap">
                     {truncationControl}
@@ -2917,7 +2917,7 @@ export function CaseStudySections({
 
                       {/* Content */}
                       <div className="relative z-10">
-                        <h4 className="mb-2">{insight.title}</h4>
+                        <h3 className="case-study-card-title text-lg mb-3">{insight.title}</h3>
                         {insight.description && (
                           <>
                             <div className="relative text-muted-foreground leading-relaxed text-sm">
@@ -3108,7 +3108,7 @@ export function CaseStudySections({
                             >
                               <CheckCircle className="w-5 h-5" />
                             </motion.div>
-                            <h3 className="text-lg">{highlight.title}</h3>
+                            <h3 className="case-study-card-title text-lg">{highlight.title}</h3>
                           </div>
                           
                           {/* Content */}
@@ -3141,7 +3141,7 @@ export function CaseStudySections({
               transition={{ delay: 0.5 + index * 0.08 }}
             >
               <div className="mb-8 flex items-center justify-between gap-3 flex-wrap">
-                <h2>{section.title}</h2>
+                <h2 className="case-study-section-title">{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 items-center flex-wrap">
                     {onDecisionColumnsChange && (
@@ -3324,7 +3324,7 @@ export function CaseStudySections({
             >
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
-                <h2>{section.title}</h2>
+                <h2 className="case-study-section-title">{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 items-center">
                     {/* Move up/down arrows */}
@@ -3474,7 +3474,7 @@ export function CaseStudySections({
                         {/* Content with z-depth */}
                         <div className="relative z-10 flex flex-col">
                           {/* Header - No icon */}
-                          <h3 className="text-lg mb-4">{feature.title}</h3>
+                          <h3 className="case-study-card-title text-lg mb-4">{feature.title}</h3>
                           
                           {/* Content */}
                           {feature.description && (
@@ -3566,7 +3566,7 @@ export function CaseStudySections({
             >
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
-                <h2>{section.title}</h2>
+                <h2 className="case-study-section-title">{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 flex-wrap">
                     {truncationControl}
@@ -3701,7 +3701,7 @@ export function CaseStudySections({
 
                       {/* Competitor content */}
                       <div className="relative z-10">
-                        <h3 className="mb-3 text-lg">{competitor.name}</h3>
+                        <h3 className="case-study-card-title mb-3 text-lg">{competitor.name}</h3>
                         
                         {/* Preview content - always visible */}
                         <div className="text-muted-foreground text-sm">
@@ -3877,7 +3877,7 @@ export function CaseStudySections({
             <div
               className="relative z-10 flex items-center justify-between mb-8"
             >
-              <h2>{section.title}</h2>
+              <h2 className="case-study-section-title">{section.title}</h2>
               {isEditMode && editingSection !== section.id && (
                 <div className="flex gap-2">
                   {/* Move up/down arrows */}
