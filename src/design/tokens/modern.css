@@ -3002,6 +3002,12 @@ html[data-design="modern"] .case-study-password-dialog__input--error:focus-visib
   color: var(--modern-text);
 }
 
+html.dark[data-design="modern"] [data-modern-project-detail]
+  :is(.markdown-content, .markdown-content-compact, .bg-case-study-sidebar-glass, [class*="bg-gradient-to-br"])
+  :is(h1, h2, h3, h4, h5, h6) {
+  color: #fff !important;
+}
+
 /* Body / markdown links — foreground text + lime underline for affordance */
 [data-design="modern"] .markdown-content a,
 [data-design="modern"] .markdown-content a.markdown-link,
