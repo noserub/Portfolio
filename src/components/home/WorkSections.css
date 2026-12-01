@@ -1,0 +1,63 @@
+.work-sections-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: stretch;
+}
+
+.work-section-project {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  min-width: 0;
+}
+
+.work-section-project__controls {
+  grid-row: 1;
+}
+
+.work-section-project__card {
+  grid-row: 2;
+  display: flex;
+  min-width: 0;
+}
+
+.work-section-project__links {
+  grid-row: 3;
+  min-width: 0;
+}
+
+.work-section-project__card > * {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Protected cards render as buttons; give them the same footprint as linked cards. */
+[data-design="modern"] .work-section-project__card > .modern-case-study-card,
+[data-design="modern"] .work-section-project__card > .modern-case-study-dnd {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+[data-design="modern"] .work-section-project__card .modern-case-study-dnd {
+  display: flex;
+}
+
+[data-design="modern"] .work-section-project__card .modern-case-study-dnd > .modern-case-study-card {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .work-sections-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .work-sections-grid--classic {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

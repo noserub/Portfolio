@@ -4228,12 +4228,14 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
           ref={caseStudiesSectionRef}
           className="w-full max-w-[1400px] mx-auto mb-16 mt-16 md:mt-[116px] relative z-10 md:text-center [content-visibility:auto] [contain-intrinsic-size:auto_800px]">
           <>
-          <motion.h2
-            initial={false}
-            className="mb-6 px-4 text-center md:px-0"
-          >
-            {homePageContent.ui.caseStudiesTitle}
-          </motion.h2>
+          {homePageContent.workSections === undefined && (
+            <motion.h2
+              initial={false}
+              className="mb-6 px-4 text-center md:px-0"
+            >
+              {homePageContent.ui.caseStudiesTitle}
+            </motion.h2>
+          )}
           {isEditMode && <WorkSectionsEditor loading={loading || homeContentLoading} sections={homePageContent.workSections}
             projects={allWorkProjects} onChange={work.changeSections} />}
           {/* Filter Buttons */}

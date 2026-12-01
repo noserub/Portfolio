@@ -580,12 +580,15 @@ function ModernHomeView({
       />
 
       <section id="case-studies" className="scroll-mt-20">
+        {(homePageContent.workSections === undefined || isEditMode || visibleFilters.length > 1) && (
         <div className={modernLayout.dividerBand}>
           <div className={modernLayout.sectionX}>
-            <div className={`${modernLayout.container} flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6`}>
-              <h2 className="modern-type-display" style={{ fontWeight: 600, fontSize: "1.125rem", color: modern.text }}>
-                {homePageContent.ui.caseStudiesTitle || "Case studies"}
-              </h2>
+            <div className={`${modernLayout.container} flex flex-col sm:flex-row sm:items-center ${homePageContent.workSections === undefined ? "justify-between" : "justify-end"} gap-4 sm:gap-6`}>
+              {homePageContent.workSections === undefined && (
+                <h2 className="modern-type-display" style={{ fontWeight: 600, fontSize: "1.125rem", color: modern.text }}>
+                  {homePageContent.ui.caseStudiesTitle || "Case studies"}
+                </h2>
+              )}
               <div className="flex items-center gap-2 flex-wrap justify-end">
                 {isEditMode ? (
                   <button
@@ -629,6 +632,7 @@ function ModernHomeView({
             </div>
           </div>
         </div>
+        )}
 
         <div className={`${modernLayout.sectionX} ${modernLayout.belowDividerPt} modern-case-studies-grid`}>
           <div className={modernLayout.container}>

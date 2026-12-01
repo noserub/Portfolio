@@ -1,3 +1,4 @@
+import "./WorkSections.css";
 import { useRef, type ReactNode } from "react";
 import type { ProjectData } from "../ProjectImage";
 import { Button } from "../ui/button";
@@ -39,9 +40,9 @@ export function WorkSections({
       : [];
     const position = fullOrder.indexOf(project.id);
     return (
-      <div key={project.id} className="min-w-0" style={layout === "wide" ? { gridColumn: "1 / -1" } : undefined}>
+      <div key={project.id} className="work-section-project" style={layout === "wide" ? { gridColumn: "1 / -1" } : undefined}>
         {isEditMode && (
-          <div className="mb-2 flex flex-wrap items-center gap-2">
+          <div className="work-section-project__controls mb-2 flex flex-wrap items-center gap-2">
             <label className="text-sm">
               Section{" "}
               <select className="rounded border border-border bg-background p-2"
@@ -65,8 +66,8 @@ export function WorkSections({
             </>}
           </div>
         )}
-        {renderCard(project, layout, index, move)}
-        <ProjectCardLinks project={project} />
+        <div className="work-section-project__card">{renderCard(project, layout, index, move)}</div>
+        <div className="work-section-project__links"><ProjectCardLinks project={project} /></div>
       </div>
     );
   };
@@ -87,7 +88,7 @@ export function WorkSections({
               </Button>}
             </div>
             {isEditMode && !entries.length && <p className="mb-4 text-sm text-muted-foreground">No projects in this section match the current filter.</p>}
-            <div className={modern ? "grid grid-cols-1 gap-6 md:grid-cols-2" : "grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"}>
+            <div className={`work-sections-grid${modern ? "" : " work-sections-grid--classic"}`}>
               {ordered.map((project, index) => renderProject(project,
                 section.layout === "featured" && index === 0 ? "wide" : "regular", index, section))}
             </div>
@@ -98,7 +99,7 @@ export function WorkSections({
         <section aria-label="Unassigned projects">
           <h2 className="mb-2 text-lg font-semibold">Unassigned</h2>
           <p className="mb-4 text-sm text-muted-foreground">Choose a section to show these projects on Work.</p>
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div className="work-sections-grid">
             {unassigned.map((project, index) => renderProject(project, "regular", index))}
           </div>
         </section>

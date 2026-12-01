@@ -59,8 +59,8 @@ try {
     const html = render(seed, false, modern);
     assert.match(html, /Featured case studies/);
     assert.doesNotMatch(html, /Independent products|Draft app|Orphan|Unassigned/);
-    assert.match(html, /grid-cols-1/);
-    assert.match(html, /<a href="\/project\/ask">Ask Oracle<\/a><div[^>]*><a href="https:\/\/example.com"/);
+    assert.match(html, /work-sections-grid/);
+    assert.match(html, /<a href="\/project\/ask">Ask Oracle<\/a><\/div><div[^>]*><div[^>]*><a href="https:\/\/example.com"/);
     assert.doesNotMatch(render(hidden, false, modern), /Ask Oracle|Skype/);
     assert.match(render(hidden, true, modern), /Hidden|Unassigned|Section for/);
     assert.match(render([], true, modern), /Unassigned/);
