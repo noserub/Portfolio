@@ -351,6 +351,20 @@ export function MarkdownRenderer({ content, variant = 'default' }: MarkdownRende
   const htmlContent = parseMarkdown(content);
 
   const compactStyles = variant === 'compact' ? `
+    .markdown-content-compact p + p {
+      margin-top: 1em;
+    }
+
+    .markdown-content-compact p.markdown-spacer {
+      height: 0.75em;
+      margin: 0;
+      line-height: 0;
+    }
+
+    .markdown-content-compact p.markdown-spacer br {
+      display: none;
+    }
+
     /* Link colors for compact variant */
     .markdown-content-compact a,
     .markdown-content-compact a.markdown-link {

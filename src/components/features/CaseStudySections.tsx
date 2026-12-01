@@ -3371,11 +3371,13 @@ export function CaseStudySections({
                     const featureKey = 6000 + idx; // Unique key for each feature
                     const isExpanded = expandedCards.has(featureKey);
                     
-                    // Get first 2 lines as preview
-                    const contentLines = feature.description.trim().split('\n').filter(line => line.trim());
-                    const previewLines = contentLines.slice(0, 2);
-                    const previewContent = previewLines.join('\n');
-                    const hasMore = contentLines.length > 2;
+                    // Preserve paragraph breaks while previewing two nonempty lines.
+                    const contentLines = feature.description.trim().split('\n');
+                    const nonemptyLineIndexes = contentLines.flatMap((line, index) => line.trim() ? [index] : []);
+                    const previewEnd = (nonemptyLineIndexes[1] ?? nonemptyLineIndexes[0] ?? -1) + 1;
+                    const previewContent = contentLines.slice(0, previewEnd).join('\n');
+                    const remainingContent = contentLines.slice(previewEnd).join('\n').trim();
+                    const hasMore = Boolean(remainingContent);
                     
                     const gradient = portfolioSectionGradientAt(5);
                     
@@ -3430,7 +3432,7 @@ export function CaseStudySections({
                                   className="overflow-hidden"
                                 >
                                   <div className="text-muted-foreground text-sm">
-                                    <MarkdownRenderer content={contentLines.slice(2).join('\n')} variant="compact" />
+                                    <MarkdownRenderer content={remainingContent} variant="compact" />
                                   </div>
                                 </motion.div>
                               )}
