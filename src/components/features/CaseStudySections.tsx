@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { useDesignVariant } from "../../design/DesignVariantContext";
 import { MarkdownRenderer } from "../MarkdownRenderer";
+import { readPanelDocument, serializePanelDocument, updatePanel, removePanel, contentPanelKey } from "../../lib/caseStudyPanelModel";
 import { CaseStudyBeforeAfter } from "./CaseStudyBeforeAfter";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -98,8 +99,8 @@ interface CaseStudySectionsProps {
     total: number;
   };
   totalSections?: number;
-  keyFeaturesColumns?: 2 | 3;
-  onKeyFeaturesColumnsChange?: (columns: 2 | 3) => void;
+  keyFeaturesColumns?: 1 | 2 | 3;
+  onKeyFeaturesColumnsChange?: (columns: 1 | 2 | 3) => void;
   researchInsightsColumns?: 1 | 2 | 3;
   onResearchInsightsColumnsChange?: (columns: 1 | 2 | 3) => void;
   /** 0 = show full Key decisions cards. 1–6 = collapse after that many sentences. `<!-- more -->` in a card always wins. */
@@ -500,10 +501,10 @@ export function CaseStudySections({
     });
   };
 
-  const startEditingSection = (sectionTitle: string, sectionContent: string) => {
-    const rawBody = extractRawSectionBody(latestProjectContent || content, sectionTitle);
+  const startEditingSection = (sectionTitle: string, sectionContent: string, sectionId: string) => {
+    const rawBody = readPanelDocument(latestProjectContent || content).panels.find(p => p.id === sectionId)?.body;
     const editorBody = sanitizeCaseStudySectionBody(rawBody ?? sectionContent, sectionTitle);
-    setEditingSection(sectionTitle);
+    setEditingSection(sectionId);
     setEditedSectionTitle(sectionTitle);
     setEditedSectionContent(editorBody);
     setOriginalSectionTitle(sectionTitle);
@@ -530,12 +531,9 @@ export function CaseStudySections({
     const lookupTitle = (originalSectionTitle || sectionTitle).trim();
     const nextTitle = editedSectionTitle.trim() || lookupTitle;
     const sanitizedBody = sanitizeCaseStudySectionBody(editedSectionContent, nextTitle);
-    const newContent = replaceCaseStudySectionMarkdown(
-      contentToEdit,
-      lookupTitle,
-      nextTitle,
-      sanitizedBody,
-    );
+    if (!editingSection) return;
+    const document = readPanelDocument(contentToEdit);
+    const newContent = serializePanelDocument(updatePanel(document, editingSection, { title: nextTitle, body: sanitizedBody }));
 
     onContentUpdate(newContent);
     setEditingSection(null);
@@ -1445,7 +1443,7 @@ export function CaseStudySections({
     onContentUpdate(newContent);
   };
 
-  const removeCard = (sectionTitle: string) => {
+  const removeCard = (sectionTitle: string, sectionId: string) => {
     if (!onContentUpdate) {
       console.error('No onContentUpdate callback provided');
       return;
@@ -1460,23 +1458,23 @@ export function CaseStudySections({
     const contentToEdit = latestProjectContent || content;
     console.log('🗑️ Removing card:', sectionTitle, '| Using:', latestProjectContent ? 'latestProjectContent (has all cards)' : 'content (may be missing cards)');
 
-    const newContent = removeCaseStudySectionMarkdown(contentToEdit, sectionTitle);
+    const newContent = serializePanelDocument(removePanel(readPanelDocument(contentToEdit), sectionId));
     onContentUpdate(newContent);
   };
 
-  const moveSectionUp = (sectionTitle: string) => {
+  const moveSectionUp = (sectionTitle: string, sectionId: string) => {
     
     if (onMoveMarkdownSection) {
-      onMoveMarkdownSection(sectionTitle, 'up', sectionsWithInserts.filter(item => item.type !== 'sidebar').map(item => item.title));
+      onMoveMarkdownSection(contentPanelKey(sectionId), 'up', sectionsWithInserts.filter(item => item.type !== 'sidebar').map(item => item.id ? contentPanelKey(item.id) : item.title));
     } else {
       console.error('❌ No onMoveMarkdownSection callback provided');
     }
   };
 
-  const moveSectionDown = (sectionTitle: string) => {
+  const moveSectionDown = (sectionTitle: string, sectionId: string) => {
     
     if (onMoveMarkdownSection) {
-      onMoveMarkdownSection(sectionTitle, 'down', sectionsWithInserts.filter(item => item.type !== 'sidebar').map(item => item.title));
+      onMoveMarkdownSection(contentPanelKey(sectionId), 'down', sectionsWithInserts.filter(item => item.type !== 'sidebar').map(item => item.id ? contentPanelKey(item.id) : item.title));
     } else {
       console.error('❌ No onMoveMarkdownSection callback provided');
     }
@@ -1484,7 +1482,7 @@ export function CaseStudySections({
 
   const parseSections = () => {
     const contentToParse = latestProjectContent || content;
-    return collapseDuplicateCaseStudySections(parseCaseStudySections(contentToParse));
+    return readPanelDocument(contentToParse).panels.map(panel => ({ id: panel.id, title: panel.title, content: panel.body, panelType: panel.type }));
   };
 
   // Parse subsections with h2 headers (## Name)
@@ -1544,7 +1542,8 @@ export function CaseStudySections({
   // Alias for backwards compatibility
   const parseCompetitiveAnalysis = parseSubsections;
 
-  const isKeyFeaturesSection = (section: { title: string; content: string }) => {
+  const isKeyFeaturesSection = (section: { title: string; content: string; panelType?: string }) => {
+    if (section.panelType) return section.panelType === "key-features";
     if (!section?.title) return false;
 
     const titleLower = section.title.toLowerCase();
@@ -1604,7 +1603,7 @@ export function CaseStudySections({
                             s.title === "Tech stack";
     
     
-    if (isSidebarSection) return false;
+    if (isSidebarSection && s.panelType !== "key-features") return false;
     
     // In edit mode, show all sections (even empty ones)
     if (isEditMode) return true;
@@ -1622,8 +1621,8 @@ export function CaseStudySections({
   };
   const solutionIndex = regularSections.findIndex(s => isPrimarySolutionTitle(s.title));
   
-  const isSolutionCardSection = (section: { title: string; content: string }, index: number) => {
-    if (solutionIndex === -1 || index <= solutionIndex) return false;
+  const isSolutionCardSection = (section: { title: string; content: string; panelType?: string }, index: number) => {
+    if (solutionCardsPosition == null || solutionIndex === -1 || index <= solutionIndex) return false;
 
     const titleLower = section.title.toLowerCase();
     if (isKeyFeaturesSection(section)) return false;
@@ -1638,7 +1637,9 @@ export function CaseStudySections({
     if (titleLower.includes("insight")) return false;
     if (titleLower.includes("looking ahead")) return false;
     if (titleLower.includes("evaluation")) return false;
-    if (titleLower === "before and after") return false;
+    if (section.panelType === "before-after" || titleLower === "before and after") return false;
+    if (titleLower.includes("process")) return false;
+    if (titleLower.includes("ui detail")) return false;
 
     return true;
   };
@@ -1685,9 +1686,11 @@ export function CaseStudySections({
   });
   
   // Build sections array with insertable items using configurable positions
-  let sectionsWithInserts: Array<{ title: string; content: string; type?: 'section' | 'gallery' | 'sidebar' }> = [];
+  let sectionsWithInserts: Array<{ id?: string; panelType?: string; title: string; content: string; type?: 'section' | 'gallery' | 'sidebar' }> = [];
   
   type SectionRow = {
+    id?: string;
+    panelType?: string;
     title: string;
     content: string;
     type: "section" | "gallery" | "sidebar";
@@ -1877,7 +1880,8 @@ export function CaseStudySections({
         if (unifiedGalleryId && renderUnifiedGallery) {
           const gallerySection = visibleUnifiedGalleries.find((g) => g.id === unifiedGalleryId);
           if (!gallerySection) return null;
-          const layoutKeys = sectionsWithInserts.map((item) => item.title);
+          const layoutKeys = sectionsWithInserts.filter(item => item.type !== 'sidebar').map((item) => item.id ? contentPanelKey(item.id) : item.title);
+          const galleryLayoutIndex = layoutKeys.indexOf(section.title);
           return (
             <div key={section.title} className="relative">
               {isEditMode && onMoveUnifiedGallery && (
@@ -1890,8 +1894,8 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => onMoveUnifiedGallery(unifiedGalleryId, 'up', layoutKeys, index)}
-                      disabled={index <= 0}
+                      onClick={() => onMoveUnifiedGallery(unifiedGalleryId, 'up', layoutKeys, galleryLayoutIndex)}
+                      disabled={galleryLayoutIndex <= 0}
                       className="rounded-full p-2"
                       title="Move gallery up"
                     >
@@ -1900,8 +1904,8 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => onMoveUnifiedGallery(unifiedGalleryId, 'down', layoutKeys, index)}
-                      disabled={index >= sectionsWithInserts.length - 1}
+                      onClick={() => onMoveUnifiedGallery(unifiedGalleryId, 'down', layoutKeys, galleryLayoutIndex)}
+                      disabled={galleryLayoutIndex >= layoutKeys.length - 1}
                       className="rounded-full p-2"
                       title="Move gallery down"
                     >
@@ -2185,7 +2189,7 @@ export function CaseStudySections({
                     <div className="relative z-10 flex flex-col">
                       {/* Header with Edit, Remove, and Move buttons */}
                       <div className="mb-4 flex items-center justify-between gap-2">
-                        {isEditMode && editingSection === cardSection.title ? (
+                        {isEditMode && editingSection === cardSection.id ? (
                           <div className="flex-1">
                             <label className="block text-xs font-medium mb-2">Card Title</label>
                             <Input
@@ -2198,14 +2202,14 @@ export function CaseStudySections({
                         ) : (
                           <h3 className="text-lg flex-1">{cardSection.title}</h3>
                         )}
-                        {isEditMode && editingSection !== cardSection.title && (
+                        {isEditMode && editingSection !== cardSection.id && (
                           <div className="flex gap-1.5">
                             {/* Move up/down arrows */}
                             {gridIndex > 0 && (
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => moveSectionUp(cardSection.title)}
+                                onClick={() => moveSectionUp(cardSection.title, cardSection.id!)}
                                 className="rounded-full p-2"
                                 title="Move card up"
                               >
@@ -2216,7 +2220,7 @@ export function CaseStudySections({
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => moveSectionDown(cardSection.title)}
+                                onClick={() => moveSectionDown(cardSection.title, cardSection.id!)}
                                 className="rounded-full p-2"
                                 title="Move card down"
                               >
@@ -2226,7 +2230,7 @@ export function CaseStudySections({
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => startEditingSection(cardSection.title, cardSection.content)}
+                              onClick={() => startEditingSection(cardSection.title, cardSection.content, cardSection.id!)}
                               className="rounded-full"
                             >
                               <Edit2 className="w-3 h-3 mr-1" />
@@ -2235,7 +2239,7 @@ export function CaseStudySections({
                             <Button
                               size="sm"
                               variant="destructive"
-                              onClick={() => removeCard(cardSection.title)}
+                              onClick={() => removeCard(cardSection.title, cardSection.id!)}
                               className="rounded-full"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -2245,7 +2249,7 @@ export function CaseStudySections({
                       </div>
 
                       {/* Card content */}
-                      {isEditMode && editingSection === cardSection.title ? (
+                      {isEditMode && editingSection === cardSection.id ? (
                         <div className="space-y-4">
                           <div>
                             <label className="block text-xs font-medium mb-2">Card Content</label>
@@ -2357,7 +2361,7 @@ export function CaseStudySections({
         const config = getSectionConfig(section.title);
 
         // Special handling for My role & impact section (also matches "My role")
-        if (section.title.toLowerCase().includes("my role")) {
+        if (section.panelType !== "key-features" && section.title.toLowerCase().includes("my role")) {
           
           // Parse subsections (## Leadership, ## Design, ## Research, etc.)
           const subsectionRegex = /## (.+?)(?=\n##|\n#|$)/gs;
@@ -2520,14 +2524,14 @@ export function CaseStudySections({
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
                 <h2>{section.title}</h2>
-                {isEditMode && editingSection !== section.title && (
+                {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2">
                     {/* Move up/down arrows */}
                     {index > 0 && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionUp(section.title)}
+                        onClick={() => moveSectionUp(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section up"
                       >
@@ -2538,7 +2542,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionDown(section.title)}
+                        onClick={() => moveSectionDown(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section down"
                       >
@@ -2548,7 +2552,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => startEditingSection(section.title, section.content)}
+                      onClick={() => startEditingSection(section.title, section.content, section.id!)}
                       className="rounded-full"
                     >
                       <Edit2 className="w-4 h-4 mr-2" />
@@ -2557,7 +2561,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => removeCard(section.title)}
+                      onClick={() => removeCard(section.title, section.id!)}
                       className="rounded-full text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
                       title="Delete this section"
                     >
@@ -2568,7 +2572,7 @@ export function CaseStudySections({
               </div>
 
               {/* Editable or Display Mode */}
-              {isEditMode && editingSection === section.title ? (
+              {isEditMode && editingSection === section.id ? (
                 <div className="space-y-4 bg-card/50 p-6 rounded-xl border border-border">
                   <Textarea
                     value={editedSectionContent}
@@ -2619,7 +2623,7 @@ export function CaseStudySections({
 
         // Special handling for Research Insights section (flexible title matching)
         const isResearchSection = isResearchInsightsSectionTitle(section.title);
-        if (isResearchSection) {
+        if (section.panelType !== "key-features" && isResearchSection) {
           console.log('🔍 Research section detected:', {
             title: section.title,
             contentLength: section.content?.length || 0,
@@ -2667,7 +2671,7 @@ export function CaseStudySections({
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
                 <h2>{section.title}</h2>
-                {isEditMode && editingSection !== section.title && (
+                {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 items-center">
                     {/* Grid Columns Control */}
                     {onResearchInsightsColumnsChange && (
@@ -2694,7 +2698,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionUp(section.title)}
+                        onClick={() => moveSectionUp(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section up"
                       >
@@ -2705,7 +2709,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionDown(section.title)}
+                        onClick={() => moveSectionDown(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section down"
                       >
@@ -2715,7 +2719,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => startEditingSection(section.title, section.content)}
+                      onClick={() => startEditingSection(section.title, section.content, section.id!)}
                       className="rounded-full"
                     >
                       <Edit2 className="w-4 h-4 mr-2" />
@@ -2724,7 +2728,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => removeCard(section.title)}
+                      onClick={() => removeCard(section.title, section.id!)}
                       className="rounded-full text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
                       title="Delete this section"
                     >
@@ -2735,7 +2739,7 @@ export function CaseStudySections({
               </div>
 
               {/* Editable or Display Mode */}
-              {isEditMode && editingSection === section.title ? (
+              {isEditMode && editingSection === section.id ? (
                 <div className="space-y-4 bg-card/50 p-6 rounded-xl border border-border">
                   <div className="space-y-2">
                     <label className="text-sm font-medium">Section Title</label>
@@ -2940,7 +2944,7 @@ export function CaseStudySections({
         }
 
         // Special handling for Solution highlights section (titleless, 3 cards in a row)
-        if (section.title === "Solution highlights") {
+        if (section.panelType !== "key-features" && section.title === "Solution highlights") {
           const highlights = parseSubsections(section.content);
           const highlightCards = highlights.map(item => ({
             title: item.name,
@@ -2962,12 +2966,12 @@ export function CaseStudySections({
               {isEditMode && (
                 <div className="mb-4 flex items-center justify-between opacity-50">
                   <h3 className="text-sm text-muted-foreground italic">{section.title} (title hidden in preview)</h3>
-                  {editingSection !== section.title && (
+                  {editingSection !== section.id && (
                     <div className="flex gap-2">
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => startEditingSection(section.title, section.content)}
+                        onClick={() => startEditingSection(section.title, section.content, section.id!)}
                         className="rounded-full"
                       >
                         <Edit2 className="w-4 h-4 mr-2" />
@@ -2976,7 +2980,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => removeCard(section.title)}
+                        onClick={() => removeCard(section.title, section.id!)}
                         className="rounded-full text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
                         title="Delete this section"
                       >
@@ -2988,7 +2992,7 @@ export function CaseStudySections({
               )}
 
               {/* Editable or Display Mode */}
-              {isEditMode && editingSection === section.title ? (
+              {isEditMode && editingSection === section.id ? (
                 <div className="space-y-4 bg-card/50 p-6 rounded-xl border border-border">
                   <Textarea
                     value={editedSectionContent}
@@ -3073,7 +3077,7 @@ export function CaseStudySections({
         }
 
         // Key decisions: card grid with a controllable collapsed preview
-        if (isKeyDecisionsSectionTitle(section.title)) {
+        if (section.panelType !== "key-features" && isKeyDecisionsSectionTitle(section.title)) {
           const decisionCards = extractFeatureCards(section.content);
           if (decisionCards.length > 0 || (isEditMode && !(section.content || "").trim())) {
             const previewCount = Number.isFinite(decisionPreviewSentences)
@@ -3089,7 +3093,7 @@ export function CaseStudySections({
             >
               <div className="mb-8 flex items-center justify-between gap-3 flex-wrap">
                 <h2>{section.title}</h2>
-                {isEditMode && editingSection !== section.title && (
+                {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 items-center flex-wrap">
                     {onDecisionPreviewSentencesChange && (
                       <div className="flex items-center gap-1 mr-1">
@@ -3121,7 +3125,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionUp(section.title)}
+                        onClick={() => moveSectionUp(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section up"
                       >
@@ -3132,7 +3136,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionDown(section.title)}
+                        onClick={() => moveSectionDown(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section down"
                       >
@@ -3142,7 +3146,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => startEditingSection(section.title, section.content)}
+                      onClick={() => startEditingSection(section.title, section.content, section.id!)}
                       className="rounded-full"
                     >
                       <Edit2 className="w-4 h-4 mr-1" />
@@ -3151,7 +3155,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => removeCard(section.title)}
+                      onClick={() => removeCard(section.title, section.id!)}
                       className="rounded-full text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
                       title="Delete this section"
                     >
@@ -3161,7 +3165,7 @@ export function CaseStudySections({
                 )}
               </div>
 
-              {isEditMode && editingSection === section.title ? (
+              {isEditMode && editingSection === section.id ? (
                 <div className="space-y-4 bg-card/50 p-6 rounded-xl border border-border">
                   <div className="space-y-2">
                     <label className="text-sm font-medium">Section Title</label>
@@ -3257,14 +3261,14 @@ export function CaseStudySections({
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
                 <h2>{section.title}</h2>
-                {isEditMode && editingSection !== section.title && (
+                {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 items-center">
                     {/* Move up/down arrows */}
                     {index > 0 && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionUp(section.title)}
+                        onClick={() => moveSectionUp(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section up"
                       >
@@ -3275,7 +3279,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionDown(section.title)}
+                        onClick={() => moveSectionDown(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section down"
                       >
@@ -3284,30 +3288,25 @@ export function CaseStudySections({
                     )}
                     {onKeyFeaturesColumnsChange && (
                       <div className="flex gap-1 mr-2">
-                        <Button
-                          size="sm"
-                          variant={keyFeaturesColumns === 2 ? "default" : "outline"}
-                          onClick={() => onKeyFeaturesColumnsChange(2)}
-                          className="rounded-full"
-                          title="2x2 Layout"
-                        >
-                          2×2
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={keyFeaturesColumns === 3 ? "default" : "outline"}
-                          onClick={() => onKeyFeaturesColumnsChange(3)}
-                          className="rounded-full"
-                          title="3x3 Layout"
-                        >
-                          3×3
-                        </Button>
+                        {([1, 2, 3] as const).map(columns => (
+                          <Button
+                            key={columns}
+                            size="sm"
+                            variant={keyFeaturesColumns === columns ? "default" : "outline"}
+                            onClick={() => onKeyFeaturesColumnsChange(columns)}
+                            className="rounded-full"
+                            aria-pressed={keyFeaturesColumns === columns}
+                            title={columns === 1 ? "Single column" : `${columns} columns`}
+                          >
+                            {columns}-up
+                          </Button>
+                        ))}
                       </div>
                     )}
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => startEditingSection(section.title, section.content)}
+                      onClick={() => startEditingSection(section.title, section.content, section.id!)}
                       className="rounded-full"
                     >
                       <Edit2 className="w-4 h-4 mr-2" />
@@ -3316,7 +3315,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => removeCard(section.title)}
+                      onClick={() => removeCard(section.title, section.id!)}
                       className="rounded-full text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
                       title="Delete this section"
                     >
@@ -3327,7 +3326,7 @@ export function CaseStudySections({
               </div>
 
               {/* Editable or Display Mode */}
-              {isEditMode && editingSection === section.title ? (
+              {isEditMode && editingSection === section.id ? (
                 <div className="space-y-4 bg-card/50 p-6 rounded-xl border border-border">
                   <div className="space-y-2">
                     <label className="text-sm font-medium">Section Title</label>
@@ -3366,8 +3365,8 @@ export function CaseStudySections({
                   </div>
                 </div>
               ) : (
-                /* Feature Cards with configurable columns (2x2 or 3x3) */
-                <div className={`grid grid-cols-1 gap-6 ${keyFeaturesColumns === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
+                /* Feature cards */
+                <div className={`grid grid-cols-1 gap-6 ${keyFeaturesColumns === 3 ? 'md:grid-cols-3' : keyFeaturesColumns === 2 ? 'md:grid-cols-2' : ''}`}>
                   {featureCards.map((feature, idx) => {
                     const featureKey = 6000 + idx; // Unique key for each feature
                     const isExpanded = expandedCards.has(featureKey);
@@ -3501,14 +3500,14 @@ export function CaseStudySections({
               {/* Section Header */}
               <div className="mb-8 flex items-center justify-between">
                 <h2>{section.title}</h2>
-                {isEditMode && editingSection !== section.title && (
+                {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2">
                     {/* Move up/down arrows */}
                     {index > 0 && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionUp(section.title)}
+                        onClick={() => moveSectionUp(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section up"
                       >
@@ -3519,7 +3518,7 @@ export function CaseStudySections({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => moveSectionDown(section.title)}
+                        onClick={() => moveSectionDown(section.title, section.id!)}
                         className="rounded-full p-2"
                         title="Move section down"
                       >
@@ -3529,7 +3528,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => startEditingSection(section.title, section.content)}
+                      onClick={() => startEditingSection(section.title, section.content, section.id!)}
                       className="rounded-full"
                     >
                       <Edit2 className="w-4 h-4 mr-2" />
@@ -3538,7 +3537,7 @@ export function CaseStudySections({
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => removeCard(section.title)}
+                    onClick={() => removeCard(section.title, section.id!)}
                     className="rounded-full text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
                     title="Delete this section"
                   >
@@ -3549,7 +3548,7 @@ export function CaseStudySections({
               </div>
 
               {/* Editable or Display Mode */}
-              {isEditMode && editingSection === section.title ? (
+              {isEditMode && editingSection === section.id ? (
                 <div className="space-y-4 bg-card/50 p-6 rounded-xl border border-border">
                   <div className="space-y-2">
                     <label className="text-sm font-medium">Section Title</label>
@@ -3811,14 +3810,14 @@ export function CaseStudySections({
               className="relative z-10 flex items-center justify-between mb-8"
             >
               <h2>{section.title}</h2>
-              {isEditMode && editingSection !== section.title && (
+              {isEditMode && editingSection !== section.id && (
                 <div className="flex gap-2">
                   {/* Move up/down arrows */}
                   {index > 0 && (
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => moveSectionUp(section.title)}
+                      onClick={() => moveSectionUp(section.title, section.id!)}
                       className="rounded-full p-2"
                       title="Move section up"
                     >
@@ -3829,7 +3828,7 @@ export function CaseStudySections({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => moveSectionDown(section.title)}
+                      onClick={() => moveSectionDown(section.title, section.id!)}
                       className="rounded-full p-2"
                       title="Move section down"
                     >
@@ -3839,7 +3838,7 @@ export function CaseStudySections({
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => startEditingSection(section.title, section.content)}
+                    onClick={() => startEditingSection(section.title, section.content, section.id!)}
                     className="rounded-full"
                   >
                     <Edit2 className="w-4 h-4 mr-2" />
@@ -3848,7 +3847,7 @@ export function CaseStudySections({
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => removeCard(section.title)}
+                    onClick={() => removeCard(section.title, section.id!)}
                     className="rounded-full text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
                     title="Delete this section"
                   >
@@ -3859,7 +3858,7 @@ export function CaseStudySections({
             </div>
 
             {/* Section header - Editable or Display */}
-            {isEditMode && editingSection === section.title ? (
+            {isEditMode && editingSection === section.id ? (
               <div className="mb-8 relative z-10">
                 <label className="block text-sm font-medium mb-2">Section Title</label>
                 <Input
@@ -3873,7 +3872,7 @@ export function CaseStudySections({
 
             {/* Section content - Editable or Display */}
             <div className="relative z-10">
-              {isEditMode && editingSection === section.title ? (
+              {isEditMode && editingSection === section.id ? (
                 <div className="space-y-4">
                   <div>
                     <label className="block text-sm font-medium mb-2">Section Content (Markdown)</label>
@@ -3902,7 +3901,7 @@ export function CaseStudySections({
                     </Button>
                   </div>
                 </div>
-              ) : section.title.trim().toLowerCase() === "before and after" && /^##\s+/m.test(section.content) ? (() => {
+              ) : section.panelType === "before-after" && /^##\s+/m.test(section.content) ? (() => {
                 const parts = section.content.split(/^##\s+(.+)$/m);
                 if (parts.length < 5) return <MarkdownRenderer content={section.content.trim()} />;
                 const lead = parts[0].trim();

@@ -262,7 +262,7 @@ function buildProjectUpdatePayloadForSupabase(
   }
 
   if ((sanitizedProject as any).keyFeaturesColumns !== undefined) {
-    projectData.key_features_columns = parseColumnsValue((sanitizedProject as any).keyFeaturesColumns, [2, 3], 3);
+    projectData.key_features_columns = parseColumnsValue((sanitizedProject as any).keyFeaturesColumns, [1, 2, 3], 3);
   }
 
   if ((sanitizedProject as any).researchInsightsColumns !== undefined) {
@@ -1768,7 +1768,7 @@ function AppShell() {
 
     const rawKeyFeaturesColumns = (cleanProject as any).keyFeaturesColumns ?? (cleanProject as any).key_features_columns;
     if (rawKeyFeaturesColumns !== undefined) {
-      const normalizedKeyFeaturesColumns = parseColumnsValue(rawKeyFeaturesColumns, [2, 3], 3);
+      const normalizedKeyFeaturesColumns = parseColumnsValue(rawKeyFeaturesColumns, [1, 2, 3], 3);
       sanitizedProject.keyFeaturesColumns = normalizedKeyFeaturesColumns as any;
       sanitizedProject.key_features_columns = normalizedKeyFeaturesColumns as any;
     }

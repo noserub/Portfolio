@@ -72,6 +72,7 @@ import {
 import { gallerySectionKey, parseGallerySectionKey } from "../../types/caseStudySections";
 import { toast } from "sonner";
 import { removeCaseStudySectionMarkdown, parseCaseStudySections } from "../../lib/parseCaseStudySections";
+import { readPanelDocument, serializePanelDocument, reorderVisiblePanels } from "../../lib/caseStudyPanelModel";
 
 interface ProjectDetailProps {
   project: ProjectData;
@@ -1167,7 +1168,7 @@ export function ClassicProjectDetail({
   const [videoColumns, setVideoColumns] = useState(
     project.videoColumns || (project as any).video_columns || 1
   );
-  const [keyFeaturesColumns, setKeyFeaturesColumns] = useState<2 | 3>(
+  const [keyFeaturesColumns, setKeyFeaturesColumns] = useState<1 | 2 | 3>(
     (project as any).keyFeaturesColumns || (project as any).key_features_columns || 3
   );
   const projectSectionPositionsRaw =
@@ -1257,7 +1258,7 @@ export function ClassicProjectDetail({
   const persistGallerySections = useCallback(
     (
       sections: CaseStudyGallerySection[],
-      overrides: Partial<Pick<ProjectData, 'solutionCardsPosition' | 'sectionPositions'>> = {},
+      overrides: Partial<Pick<ProjectData, 'solutionCardsPosition' | 'sectionPositions' | 'caseStudyContent'>> = {},
     ) => {
       const sorted = sortGallerySections(sanitizeGallerySectionsForPersist(sections));
       gallerySectionsRef.current = sorted;
@@ -1285,7 +1286,8 @@ export function ClassicProjectDetail({
         title: editedTitle,
         description: editedDescription,
         projectType: editedProjectType,
-        caseStudyContent,
+        caseStudyContent: overrides.caseStudyContent ?? caseStudyContent,
+        case_study_content: overrides.caseStudyContent ?? caseStudyContent,
         caseStudySections: sorted,
         case_study_sections: sorted,
         caseStudyImages: legacy.caseStudyImages,
@@ -1359,40 +1361,29 @@ export function ClassicProjectDetail({
     [persistGallerySections],
   );
 
-  const handleMoveUnifiedGallery = useCallback(
-    (
-      sectionId: string,
-      direction: 'up' | 'down',
-      layoutKeys: string[],
-      currentIndex: number,
-    ) => {
-      const nextLayout = swapLayoutKeys(layoutKeys, currentIndex, direction);
-      if (!nextLayout) return;
+  const moveVisiblePanel = (layoutKeys: string[], currentIndex: number, direction: 'up' | 'down') => {
+    const nextLayout = swapLayoutKeys(layoutKeys, currentIndex, direction);
+    if (!nextLayout) return;
+    const document = readPanelDocument(caseStudyContent || '');
+    let nextContent: string;
+    try {
+      nextContent = serializePanelDocument(reorderVisiblePanels(document, nextLayout));
+    } catch {
+      toast.error('The section order changed. Refresh and try again; no content was changed.');
+      return;
+    }
+    const nextGalleries = applyLayoutToGallerySections(gallerySectionsRef.current, nextLayout);
+    const positions = deriveGalleryPositionsFromLayout(nextLayout);
+    setCaseStudyContent(nextContent);
+    setCleanedContent(stripSidebarMarkdownSections(nextContent));
+    if (positions.solutionCardsPosition != null) setSolutionCardsPosition(positions.solutionCardsPosition);
+    persistGallerySections(nextGalleries, { caseStudyContent: nextContent,
+      ...(positions.solutionCardsPosition != null ? { solutionCardsPosition: positions.solutionCardsPosition } : {}) });
+  };
 
-      const { galleryPositions, solutionCardsPosition: layoutSolutionCardsPosition } =
-        deriveGalleryPositionsFromLayout(nextLayout);
-
-      const nextSections = applyLayoutToGallerySections(gallerySectionsRef.current, nextLayout);
-
-      const overrides: Partial<Pick<ProjectData, 'solutionCardsPosition'>> = {};
-      if (
-        layoutKeys.includes(SOLUTION_CARDS_LAYOUT_KEY) &&
-        layoutSolutionCardsPosition != null
-      ) {
-        overrides.solutionCardsPosition = layoutSolutionCardsPosition;
-        setSolutionCardsPosition(layoutSolutionCardsPosition);
-      }
-
-      // Ensure every visible gallery received a position from the layout pass.
-      const withPositions = nextSections.map((section) => ({
-        ...section,
-        position: galleryPositions.get(section.id) ?? section.position,
-      }));
-
-      persistGallerySections(withPositions, overrides);
-    },
-    [persistGallerySections],
-  );
+  const handleMoveUnifiedGallery = (_sectionId: string, direction: 'up' | 'down', layoutKeys: string[], currentIndex: number) => {
+    moveVisiblePanel(layoutKeys, currentIndex, direction);
+  };
 
   // Add sections after project creation (for Custom/blank or any project)
   const handleAddOverviewSection = useCallback(() => {
@@ -1789,7 +1780,7 @@ export function ClassicProjectDetail({
     videosPosition: undefined as number | undefined,
     flowDiagramsPosition: undefined as number | undefined,
     solutionCardsPosition: null as number | null,
-    keyFeaturesColumns: 3 as 2 | 3,
+    keyFeaturesColumns: 3 as 1 | 2 | 3,
     researchInsightsColumns: 3 as 1 | 2 | 3,
     gallerySections: [] as CaseStudyGallerySection[],
   });
@@ -1884,7 +1875,7 @@ export function ClassicProjectDetail({
     // This prevents hidden sidebars from reappearing from markdown on refresh
     if (!hasAnyJsonSidebar) {
       // No JSON sidebars at all, just clean corrupted content if needed
-    if (isContentCorrupted(caseStudyContent)) {
+    if (!caseStudyContent.includes("<!-- case-study-panel:") && isContentCorrupted(caseStudyContent)) {
       console.log('🧹 Detected corrupted content, cleaning up...');
       const cleaned = cleanMarkdownContent(caseStudyContent);
       setCleanedContent(cleaned);
@@ -1997,7 +1988,7 @@ export function ClassicProjectDetail({
     cleaned = stripSidebarMarkdownSections(cleaned);
     
     // Also clean corrupted content if needed
-    if (isContentCorrupted(cleaned)) {
+    if (!cleaned.includes("<!-- case-study-panel:") && isContentCorrupted(cleaned)) {
       cleaned = cleanMarkdownContent(cleaned);
     }
     
@@ -2034,7 +2025,7 @@ export function ClassicProjectDetail({
     }
     
     // If we found the solution section, check for orphaned cards AFTER the solution's own content
-    if (solutionSectionIndex >= 0 && solutionSectionEndIndex > solutionSectionIndex + 1) {
+    if (!cleaned.includes("<!-- case-study-panel:") && solutionSectionIndex >= 0 && solutionSectionEndIndex > solutionSectionIndex + 1) {
       // Collect all content lines after solution header
       const solutionContentLines: string[] = [];
       for (let i = solutionSectionIndex + 1; i < solutionSectionEndIndex; i++) {
@@ -3420,570 +3411,9 @@ export function ClassicProjectDetail({
     }, 200);
   };
 
-  // Simplified markdown section move handler
-  const handleMoveMarkdownSection = (sectionTitle: string, direction: 'up' | 'down', layoutKeys: string[]) => {
-    const visibleIndex = layoutKeys.indexOf(sectionTitle);
-    const adjacentIndex = visibleIndex + (direction === 'up' ? -1 : 1);
-    if (visibleIndex < 0 || adjacentIndex < 0 || adjacentIndex >= layoutKeys.length) return;
-    const adjacentKey = layoutKeys[adjacentIndex];
-    const adjacentGalleryId = parseGallerySectionKey(adjacentKey);
-    if (adjacentGalleryId) {
-      handleMoveUnifiedGallery(adjacentGalleryId, direction === 'up' ? 'down' : 'up', layoutKeys, adjacentIndex);
-      return;
-    }
-    console.log(`📝 Moving markdown section "${sectionTitle}" ${direction}`);
-    
-    // Build the combined sections list to find actual positions
-    const lines = caseStudyContent?.split('\n') || [];
-    const markdownSections: Array<{ title: string; startLine: number; endLine: number }> = [];
-    
-    // Find all markdown section boundaries
-    // Only match top-level headers (# Title), not subsections (## Subtitle)
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      // Match # Title but NOT ## Subtitle (ensure it starts with # followed by space, not ##)
-      if (line.startsWith('# ') && !line.startsWith('## ')) {
-        const title = line.substring(2).trim();
-        markdownSections.push({ title, startLine: i, endLine: -1 });
-        
-        if (markdownSections.length > 1) {
-          markdownSections[markdownSections.length - 2].endLine = i - 1;
-        }
-      }
-    }
-    
-    if (markdownSections.length > 0) {
-      markdownSections[markdownSections.length - 1].endLine = lines.length - 1;
-    }
-    
-    console.log('📋 Markdown sections found:', markdownSections.map(s => s.title));
-    
-    // Build combined list with positions (same logic as CaseStudySections)
-    const combined: Array<{ title: string; type: 'markdown' | 'special'; position: number }> = [];
-    let markdownIndex = 0;
-    
-    for (let i = 0; i < 20; i++) { // Max 20 positions
-      // Check if Project Images is at this position (only if position is explicitly set)
-      if (projectImagesPosition !== undefined && projectImagesPosition === i && (caseStudyImages.length > 0 || isEditMode)) {
-        combined.push({ title: '__PROJECT_IMAGES__', type: 'special', position: i });
-        continue;
-      }
-      
-      // Check if Videos is at this position (only if position is explicitly set)
-      if (videosPosition !== undefined && videosPosition === i && (videoItems.length > 0 || isEditMode)) {
-        combined.push({ title: '__VIDEOS__', type: 'special', position: i });
-        continue;
-      }
-      
-      // Check if Flow Diagrams is at this position (only if position is explicitly set)
-      if (flowDiagramsPosition !== undefined && flowDiagramsPosition === i && (flowDiagramImages.length > 0 || isEditMode)) {
-        combined.push({ title: '__FLOW_DIAGRAMS__', type: 'special', position: i });
-        continue;
-      }
-      
-      // Check if Solution Cards is at this position (only if position is explicitly set)
-      if (solutionCardsPosition !== undefined && solutionCardsPosition === i) {
-        combined.push({ title: '__SOLUTION_CARDS__', type: 'special', position: i });
-        continue;
-      }
-      
-      // Otherwise, add next markdown section if available
-      if (markdownIndex < markdownSections.length) {
-        combined.push({ 
-          title: markdownSections[markdownIndex].title, 
-          type: 'markdown', 
-          position: i 
-        });
-        markdownIndex++;
-      }
-    }
-    
-    // Follow the order rendered by the editor, including legacy special panels.
-    combined.splice(0, combined.length, ...layoutKeys.map((title, position) => ({
-      title, type: title.startsWith('__') ? 'special' as const : 'markdown' as const, position,
-    })));
-    console.log('📋 Combined sections:', combined.map(c => `${c.title} (${c.type}) @${c.position}`));
-    
-    // Find current section in combined list
-    // Try exact match first, then case-insensitive, then flexible matching
-    let currentIndex = combined.findIndex(c => c.title === sectionTitle);
-    if (currentIndex === -1) {
-      // Try case-insensitive match
-      currentIndex = combined.findIndex(c => c.title.toLowerCase() === sectionTitle.toLowerCase());
-    }
-    if (currentIndex === -1) {
-      // Try flexible matching (e.g., "My role & impact" vs "My role and impact")
-      currentIndex = combined.findIndex(c => {
-        const cLower = c.title.toLowerCase();
-        const sLower = sectionTitle.toLowerCase();
-        // Match if titles are similar (e.g., "my role & impact" vs "my role and impact")
-        return cLower.replace(/&/g, 'and').replace(/\s+/g, ' ') === sLower.replace(/&/g, 'and').replace(/\s+/g, ' ');
-      });
-    }
-    if (currentIndex === -1) {
-      console.error('❌ Section not found in combined list', {
-        sectionTitle,
-        availableSections: combined.map(c => c.title),
-        markdownSections: markdownSections.map(s => s.title)
-      });
-      return;
-    }
-    
-    const targetIndex = direction === 'up' ? currentIndex - 1 : currentIndex + 1;
-    
-    // Check boundaries
-    if (targetIndex < 0 || targetIndex >= combined.length) {
-      console.log('⚠️ Already at boundary');
-      return;
-    }
-    
-    const current = combined[currentIndex];
-    const target = combined[targetIndex];
-    
-    console.log(`↔️ Swapping "${current.title}" (${current.type}) with "${target.title}" (${target.type})`);
-    
-    if (target.type === 'special') {
-      // When moving a markdown section past a special section (like solution cards),
-      // we should swap positions directly, not move the special section
-      console.log('🔄 Markdown section moving past special section - swapping positions directly');
-      
-      // Directly swap the positions: markdown section takes special section's position,
-      // and special section takes markdown section's position
-      const markdownNewPosition = target.position;
-      const specialNewPosition = current.position;
-      
-      // Update the special section's position based on which one it is
-      if (target.title === '__SOLUTION_CARDS__') {
-        // When markdown section moves past solution cards, swap positions directly
-        // Solution cards takes markdown section's old position, markdown section takes solution cards' position
-        // DON'T move markdown content - just swap the position numbers
-        console.log(`↔️ Swapping "${sectionTitle}" with Solution Cards: ${current.position} <-> ${target.position}`);
-        isUpdatingSolutionCardsPositionRef.current = true;
-        setSolutionCardsPosition(specialNewPosition);
-          
-          // Get persisted sidebars
-          const persistedSidebars = buildPersistedSidebars();
-          
-          // Ensure sectionPositions is serializable
-          let cleanSectionPositions: any = {};
-          try {
-            cleanSectionPositions = sectionPositions ? JSON.parse(JSON.stringify(sectionPositions)) : {};
-          } catch (e) {
-            console.error('⚠️ Error serializing sectionPositions:', e);
-            cleanSectionPositions = {};
-          }
-          
-          // Ensure sidebars are serializable
-          let cleanSidebars: any = {};
-          try {
-            if (persistedSidebars) {
-              cleanSidebars = JSON.parse(JSON.stringify(persistedSidebars));
-              if (typeof cleanSidebars !== 'object' || Array.isArray(cleanSidebars)) {
-                cleanSidebars = {};
-              }
-            }
-          } catch (e) {
-            cleanSidebars = {};
-          }
-          
-          const updatedProject: ProjectData = {
-            ...project,
-            title: editedTitle,
-            description: editedDescription,
-      projectType: editedProjectType,
-          caseStudyContent,
-            caseStudyImages: caseStudyImagesRef.current,
-            flowDiagramImages: flowDiagramImagesRef.current,
-            videoItems: videoItemsRef.current,
-            galleryAspectRatio,
-            flowDiagramAspectRatio,
-            videoAspectRatio,
-            galleryColumns,
-            flowDiagramColumns,
-            videoColumns,
-            keyFeaturesColumns,
-            key_features_columns: keyFeaturesColumns,
-            researchInsightsColumns,
-            research_insights_columns: researchInsightsColumns,
-            projectImagesPosition,
-            videosPosition,
-            flowDiagramsPosition,
-          solutionCardsPosition: specialNewPosition,
-            sectionPositions: cleanSectionPositions,
-            caseStudySidebars: cleanSidebars,
-            case_study_sidebars: cleanSidebars,
-          } as any;
-          persistUpdate(updatedProject);
-        
-        // Reset flag after a delay
-        setTimeout(() => {
-          isUpdatingSolutionCardsPositionRef.current = false;
-        }, 200);
-        return;
-      } else if (target.title === '__PROJECT_IMAGES__') {
-        // Move project images to the next available position
-        const newProjectImagesPos = direction === 'up' ? projectImagesPosition - 1 : projectImagesPosition + 1;
-        setProjectImagesPosition(newProjectImagesPos);
-        
-        // Update the project
-        const updatedProject: ProjectData = {
-          ...project,
-          title: editedTitle,
-          description: editedDescription,
-      projectType: editedProjectType,
-          caseStudyContent,
-          caseStudyImages: caseStudyImagesRef.current,
-          flowDiagramImages: flowDiagramImagesRef.current,
-          videoItems: videoItemsRef.current,
-          galleryAspectRatio,
-          flowDiagramAspectRatio,
-          videoAspectRatio,
-          galleryColumns,
-          flowDiagramColumns,
-          videoColumns,
-          projectImagesPosition: newProjectImagesPos,
-          videosPosition,
-          flowDiagramsPosition,
-          solutionCardsPosition,
-          sectionPositions,
-        };
-        persistUpdate(updatedProject);
-        return;
-      } else if (target.title === '__FLOW_DIAGRAMS__') {
-        // When markdown section moves past Flow Diagrams, swap positions directly
-        // Flow Diagrams takes markdown section's old position, markdown section takes Flow Diagrams' position
-        // This prevents issues when Flow Diagrams is at the end (position 1000) and can't move down
-        console.log(`↔️ Swapping "${sectionTitle}" with Flow Diagrams: ${current.position} <-> ${target.position}`);
-        
-        // Swap positions directly (same approach as Solution Cards)
-        const markdownNewPosition = target.position;
-        const flowDiagramsNewPosition = current.position;
-        
-        setFlowDiagramsPosition(flowDiagramsNewPosition);
-        
-        // Get persisted sidebars
-        const persistedSidebars = buildPersistedSidebars();
-        
-        // Ensure sectionPositions is serializable
-        let cleanSectionPositions: any = {};
-        try {
-          cleanSectionPositions = sectionPositions ? JSON.parse(JSON.stringify(sectionPositions)) : {};
-        } catch (e) {
-          console.error('⚠️ Error serializing sectionPositions:', e);
-          cleanSectionPositions = {};
-        }
-        
-        // Ensure sidebars are serializable
-        let cleanSidebars: any = {};
-        try {
-          if (persistedSidebars) {
-            cleanSidebars = JSON.parse(JSON.stringify(persistedSidebars));
-            if (typeof cleanSidebars !== 'object' || Array.isArray(cleanSidebars)) {
-              cleanSidebars = {};
-            }
-          }
-        } catch (e) {
-          cleanSidebars = {};
-        }
-        
-        const updatedProject: ProjectData = {
-          ...project,
-          title: editedTitle,
-          description: editedDescription,
-      projectType: editedProjectType,
-          caseStudyContent,
-          caseStudyImages: caseStudyImagesRef.current,
-          flowDiagramImages: flowDiagramImagesRef.current,
-          videoItems: videoItemsRef.current,
-          galleryAspectRatio,
-          flowDiagramAspectRatio,
-          videoAspectRatio,
-          galleryColumns,
-          flowDiagramColumns,
-          videoColumns,
-          keyFeaturesColumns,
-          key_features_columns: keyFeaturesColumns,
-          researchInsightsColumns,
-          research_insights_columns: researchInsightsColumns,
-          projectImagesPosition,
-          videosPosition,
-          flowDiagramsPosition: flowDiagramsNewPosition,
-          solutionCardsPosition,
-          sectionPositions: cleanSectionPositions,
-          caseStudySidebars: cleanSidebars,
-          case_study_sidebars: cleanSidebars,
-        } as any;
-        persistUpdate(updatedProject);
-        return;
-      } else if (target.title === '__VIDEOS__') {
-        // Move videos to the next available position
-        const newVideosPos = direction === 'up' ? videosPosition - 1 : videosPosition + 1;
-        setVideosPosition(newVideosPos);
-        
-        // Get persisted sidebars
-        const persistedSidebars = buildPersistedSidebars();
-        
-        // Ensure sectionPositions is serializable
-        let cleanSectionPositions: any = {};
-        try {
-          cleanSectionPositions = sectionPositions ? JSON.parse(JSON.stringify(sectionPositions)) : {};
-        } catch (e) {
-          console.error('⚠️ Error serializing sectionPositions:', e);
-          cleanSectionPositions = {};
-        }
-        
-        // Ensure sidebars are serializable
-        let cleanSidebars: any = {};
-        try {
-          if (persistedSidebars) {
-            cleanSidebars = JSON.parse(JSON.stringify(persistedSidebars));
-            if (typeof cleanSidebars !== 'object' || Array.isArray(cleanSidebars)) {
-              cleanSidebars = {};
-            }
-          }
-        } catch (e) {
-          cleanSidebars = {};
-        }
-        
-        const updatedProject: ProjectData = {
-          ...project,
-          title: editedTitle,
-          description: editedDescription,
-      projectType: editedProjectType,
-          caseStudyContent,
-          caseStudyImages: caseStudyImagesRef.current,
-          flowDiagramImages: flowDiagramImagesRef.current,
-          videoItems: videoItemsRef.current,
-          galleryAspectRatio,
-          flowDiagramAspectRatio,
-          videoAspectRatio,
-          galleryColumns,
-          flowDiagramColumns,
-          videoColumns,
-          keyFeaturesColumns,
-          key_features_columns: keyFeaturesColumns,
-          researchInsightsColumns,
-          research_insights_columns: researchInsightsColumns,
-          projectImagesPosition,
-          videosPosition: newVideosPos,
-          flowDiagramsPosition,
-          solutionCardsPosition,
-          sectionPositions: cleanSectionPositions,
-          caseStudySidebars: cleanSidebars,
-          case_study_sidebars: cleanSidebars,
-        } as any;
-        persistUpdate(updatedProject);
-        return;
-      }
-      
-      if (target.title === '__SOLUTION_CARDS__') {
-        // Move solution cards to the next available position
-        const newSolutionCardsPos = solutionCardsPosition !== undefined 
-          ? (direction === 'up' ? solutionCardsPosition - 1 : solutionCardsPosition + 1)
-          : (direction === 'up' ? combined[currentIndex].position - 1 : combined[currentIndex].position + 1);
-        setSolutionCardsPosition(newSolutionCardsPos);
-        
-        // Get persisted sidebars
-        const persistedSidebars = buildPersistedSidebars();
-        
-        // Ensure sectionPositions is serializable
-        let cleanSectionPositions: any = {};
-        try {
-          cleanSectionPositions = sectionPositions ? JSON.parse(JSON.stringify(sectionPositions)) : {};
-        } catch (e) {
-          console.error('⚠️ Error serializing sectionPositions:', e);
-          cleanSectionPositions = {};
-        }
-        
-        // Ensure sidebars are serializable
-        let cleanSidebars: any = {};
-        try {
-          if (persistedSidebars) {
-            cleanSidebars = JSON.parse(JSON.stringify(persistedSidebars));
-            if (typeof cleanSidebars !== 'object' || Array.isArray(cleanSidebars)) {
-              cleanSidebars = {};
-            }
-          }
-        } catch (e) {
-          cleanSidebars = {};
-        }
-        
-        const updatedProject: ProjectData = {
-          ...project,
-          title: editedTitle,
-          description: editedDescription,
-      projectType: editedProjectType,
-          caseStudyContent,
-          caseStudyImages: caseStudyImagesRef.current,
-          flowDiagramImages: flowDiagramImagesRef.current,
-          videoItems: videoItemsRef.current,
-          galleryAspectRatio,
-          flowDiagramAspectRatio,
-          videoAspectRatio,
-          galleryColumns,
-          flowDiagramColumns,
-          videoColumns,
-          keyFeaturesColumns,
-          key_features_columns: keyFeaturesColumns,
-          researchInsightsColumns,
-          research_insights_columns: researchInsightsColumns,
-          projectImagesPosition,
-          videosPosition,
-          flowDiagramsPosition,
-          solutionCardsPosition: newSolutionCardsPos,
-          sectionPositions: cleanSectionPositions,
-          caseStudySidebars: cleanSidebars,
-          case_study_sidebars: cleanSidebars,
-        } as any;
-        persistUpdate(updatedProject);
-        return;
-      }
-      
-      // If we get here, we don't know how to handle this special section
-      console.error('❌ Unknown special section type:', target.title);
-      return;
-    }
-    
-    // Swapping with another markdown section - update markdown content
-    // Use flexible matching to handle variations like "My role & impact" vs "My role and impact"
-    const normalizeTitle = (title: string) => title.toLowerCase().replace(/&/g, 'and').replace(/\s+/g, ' ').trim();
-    
-    let currentSection = markdownSections.find(s => s.title === sectionTitle);
-    if (!currentSection) {
-      // Try case-insensitive match
-      currentSection = markdownSections.find(s => s.title.toLowerCase() === sectionTitle.toLowerCase());
-    }
-    if (!currentSection) {
-      // Try flexible matching
-      const normalizedSectionTitle = normalizeTitle(sectionTitle);
-      currentSection = markdownSections.find(s => normalizeTitle(s.title) === normalizedSectionTitle);
-    }
-    
-    let targetSection = markdownSections.find(s => s.title === target.title);
-    if (!targetSection) {
-      // Try case-insensitive match
-      targetSection = markdownSections.find(s => s.title.toLowerCase() === target.title.toLowerCase());
-    }
-    if (!targetSection) {
-      // Try flexible matching
-      const normalizedTargetTitle = normalizeTitle(target.title);
-      targetSection = markdownSections.find(s => normalizeTitle(s.title) === normalizedTargetTitle);
-    }
-    
-    console.log('🔍 Section lookup:', {
-      sectionTitle,
-      targetTitle: target.title,
-      currentSection: currentSection ? { title: currentSection.title, startLine: currentSection.startLine, endLine: currentSection.endLine } : null,
-      targetSection: targetSection ? { title: targetSection.title, startLine: targetSection.startLine, endLine: targetSection.endLine } : null,
-      availableSections: markdownSections.map(s => s.title)
-    });
-      
-      if (!currentSection || !targetSection) {
-        console.error('❌ Sections not found in markdown', {
-          sectionTitle,
-          targetTitle: target.title,
-          currentSectionFound: !!currentSection,
-          targetSectionFound: !!targetSection,
-          allMarkdownSections: markdownSections.map(s => s.title)
-        });
-        return;
-      }
-      
-      // Extract section content
-      const currentLines = lines.slice(currentSection.startLine, currentSection.endLine + 1);
-      const targetLines = lines.slice(targetSection.startLine, targetSection.endLine + 1);
-      
-      // Rebuild content with swapped sections
-      const newLines = direction === 'up' ? [
-        ...lines.slice(0, targetSection.startLine),
-        ...currentLines,
-        ...lines.slice(targetSection.endLine + 1, currentSection.startLine),
-        ...targetLines,
-        ...lines.slice(currentSection.endLine + 1)
-      ] : [
-        ...lines.slice(0, currentSection.startLine),
-        ...targetLines,
-        ...lines.slice(currentSection.endLine + 1, targetSection.startLine),
-        ...currentLines,
-        ...lines.slice(targetSection.endLine + 1)
-      ];
-      
-      const newContent = newLines.join('\n');
-      // Never persist a reorder that changes the number or identity of visible sections.
-      const before = parseCaseStudySections(caseStudyContent || '').map(s => s.title).sort();
-      const after = parseCaseStudySections(newContent).map(s => s.title).sort();
-      if (JSON.stringify(before) !== JSON.stringify(after)) {
-        toast.error('Could not move this panel without combining sections. Your content was not changed.');
-        return;
-      }
-      console.log('✅ Markdown content updated');
-      
-      // Update content state - this will trigger useEffect to update cleanedContent
-      setCaseStudyContent(newContent);
-      
-      // Get persisted sidebars (preserve JSON sidebars)
-      const persistedSidebars = buildPersistedSidebars();
-      
-      // Ensure sectionPositions is serializable (remove any functions or non-serializable data)
-      let cleanSectionPositions: any = {};
-      try {
-        cleanSectionPositions = sectionPositions ? JSON.parse(JSON.stringify(sectionPositions)) : {};
-      } catch (e) {
-        console.error('⚠️ Error serializing sectionPositions:', e);
-        cleanSectionPositions = {};
-      }
-      
-      // Ensure sidebars are serializable and valid JSONB
-      let cleanSidebars: any = {};
-      try {
-        if (persistedSidebars) {
-          // Deep clone to ensure it's clean
-          cleanSidebars = JSON.parse(JSON.stringify(persistedSidebars));
-          // Ensure it's a valid object (not null, not array)
-          if (typeof cleanSidebars !== 'object' || Array.isArray(cleanSidebars)) {
-            console.warn('⚠️ persistedSidebars is not a valid object, defaulting to {}');
-            cleanSidebars = {};
-          }
-        }
-      } catch (e) {
-        console.error('⚠️ Error serializing persistedSidebars:', e);
-        cleanSidebars = {};
-      }
-      
-      const updatedProject: ProjectData = {
-        ...project,
-        title: editedTitle,
-        description: editedDescription,
-      projectType: editedProjectType,
-        caseStudyContent: newContent,
-        caseStudyImages: caseStudyImagesRef.current,
-        flowDiagramImages: flowDiagramImagesRef.current,
-      videoItems: videoItemsRef.current,
-        galleryAspectRatio,
-        flowDiagramAspectRatio,
-      videoAspectRatio,
-        galleryColumns,
-        flowDiagramColumns,
-      videoColumns,
-        keyFeaturesColumns,
-        key_features_columns: keyFeaturesColumns,
-        researchInsightsColumns,
-        research_insights_columns: researchInsightsColumns,
-        projectImagesPosition,
-      videosPosition,
-        flowDiagramsPosition,
-        solutionCardsPosition,
-        sectionPositions: cleanSectionPositions,
-        // Preserve JSON sidebars - ensure it's serializable
-        caseStudySidebars: cleanSidebars,
-        case_study_sidebars: cleanSidebars,
-      } as any;
-      persistUpdate(updatedProject);
-      // Clear unsaved flag after section movement is saved
-      try { 
-        document.body.removeAttribute('data-unsaved');
-        setHasUnsavedChanges(false);
-      } catch {}
+  const handleMoveMarkdownSection = (panelKey: string, direction: 'up' | 'down', layoutKeys: string[]) => {
+    const index = layoutKeys.indexOf(panelKey);
+    if (index >= 0) moveVisiblePanel(layoutKeys, index, direction);
   };
 
   // OLD: Universal section move handler - works for ANY section
@@ -5175,7 +4605,7 @@ export function ClassicProjectDetail({
             }}
             onContentUpdate={(newContent) => {
               // Merge edited content with existing sidebar sections
-              const mergedContent = mergeContentWithSidebars(newContent, caseStudyContent);
+              const mergedContent = newContent; // The panel document already contains any legacy sidebars.
               const displayContent = stripSidebarMarkdownSections(mergedContent);
               
               // Update content when individual section is edited

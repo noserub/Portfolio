@@ -57,7 +57,7 @@ export function mapSupabaseProjectRowToProjectData(data: Record<string, unknown>
     galleryColumns: data.gallery_columns as number | undefined,
     flowDiagramColumns: data.flow_diagram_columns as number | undefined,
     videoColumns: data.video_columns as number | undefined,
-    keyFeaturesColumns: parseColumnsValue(data.key_features_columns, [2, 3], 3) as 2 | 3,
+    keyFeaturesColumns: parseColumnsValue(data.key_features_columns, [1, 2, 3], 3) as 1 | 2 | 3,
     sectionPositions: (data.section_positions as Record<string, unknown>) || {},
     researchInsightsColumns: parseColumnsValue(
       (data as { research_insights_columns?: unknown }).research_insights_columns ??

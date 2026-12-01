@@ -35,6 +35,9 @@ export function deriveGalleryPositionsFromLayout(
       continue;
     }
 
+    // Panel IDs are content anchors, not special slots.
+    if (key.startsWith('__PANEL__:')) { flushGalleries(); sectionCount += 1; continue; }
+
     // Mobile-only sidebars and other special slots are not reorder anchors.
     if (key.startsWith('__') && key.endsWith('__')) {
       continue;

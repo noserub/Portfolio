@@ -2155,7 +2155,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
       project.researchInsightsColumns ??
       (project as any).research_insights_columns ??
       (rawSectionPositions as any).__RESEARCH_COLUMNS__;
-    const normalizedKeyFeaturesColumns = parseColumn(keyFeaturesColumnsValue, [2, 3], 3) as 2 | 3;
+    const normalizedKeyFeaturesColumns = parseColumn(keyFeaturesColumnsValue, [1, 2, 3], 3) as 1 | 2 | 3;
     const normalizedResearchColumns = parseColumn(researchInsightsColumnsValue, [1, 2, 3], 3) as 1 | 2 | 3;
 
     return {
@@ -2621,7 +2621,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
       const rawKeyFeaturesColumns = (cleanProject as any).keyFeaturesColumns ?? (cleanProject as any).key_features_columns;
       if (rawKeyFeaturesColumns !== undefined && rawKeyFeaturesColumns !== null) {
         const normalizedKeyFeaturesColumns = Number(rawKeyFeaturesColumns);
-        if ([2, 3].includes(normalizedKeyFeaturesColumns)) {
+        if ([1, 2, 3].includes(normalizedKeyFeaturesColumns)) {
           projectData.key_features_columns = normalizedKeyFeaturesColumns;
         }
       }
