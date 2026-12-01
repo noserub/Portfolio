@@ -1,3 +1,4 @@
+import { normalizeWorkSections, type WorkSection } from "./workSections";
 /**
  * Home page CMS payload stored in `profiles.hero_text` and localStorage key `heroText`.
  * v2 wraps hero + stats + UI labels; legacy flat objects are migrated on read.
@@ -250,6 +251,7 @@ export interface HomePageContentV2 {
   logoStrip?: HomePageLogoStrip;
   leadershipStrip?: HomePageLeadershipStrip;
   ui: HomePageUI;
+  workSections?: WorkSection[];
   /** Set on each persist so refresh can prefer newer local draft if Supabase is stale. */
   _clientSavedAt?: number;
 }
@@ -702,6 +704,7 @@ export function normalizeHomePageContent(content: HomePageContentV2): HomePageCo
     logoStrip: mergeLogoStrip(content.logoStrip),
     leadershipStrip: mergeLeadershipStrip(content.leadershipStrip),
     ui: mergeUI(content.ui),
+    workSections: normalizeWorkSections(content.workSections),
   };
 }
 
@@ -1032,6 +1035,7 @@ export function parseStoredHomeContent(raw: unknown): HomePageContentV2 {
       logoStrip: mergeLogoStrip(obj.logoStrip),
       leadershipStrip: mergeLeadershipStrip(obj.leadershipStrip),
       ui: mergeUI(obj.ui),
+      workSections: normalizeWorkSections(obj.workSections),
       ...tsOpt,
     });
   }
@@ -1056,6 +1060,7 @@ export function parseStoredHomeContent(raw: unknown): HomePageContentV2 {
     logoStrip: mergeLogoStrip(obj.logoStrip),
     leadershipStrip: mergeLeadershipStrip(obj.leadershipStrip),
     ui: mergeUI(rawUi),
+    workSections: normalizeWorkSections(obj.workSections),
     ...tsOpt,
   });
 }
@@ -1080,6 +1085,7 @@ export function toPersistedPayload(content: HomePageContentV2): HomePagePersiste
       bullets: [...normalized.leadershipStrip!.bullets],
     },
     ui: { ...normalized.ui },
+    ...(normalized.workSections !== undefined ? { workSections: normalizeWorkSections(normalized.workSections) } : {}),
     ...(typeof ts === "number" && !Number.isNaN(ts) ? { _clientSavedAt: ts } : {}),
   };
 }

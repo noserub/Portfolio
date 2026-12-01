@@ -1,3 +1,8 @@
+import { resolveWorkSections } from "../../lib/workSections";
+import { WorkSections } from "../../components/home/WorkSections";
+import { WorkSectionsEditor } from "../../components/home/WorkSectionsEditor";
+import { useWorkSections } from "../../hooks/useWorkSections";
+import { mapRowToModernProjectData } from "../../lib/modernCaseStudies";
 import React, { useState, useRef, useEffect, useMemo, useCallback, memo, Suspense } from "react";
 import { flushSync } from "react-dom";
 import { motion } from "motion/react";
@@ -102,6 +107,7 @@ interface DraggableProjectItemProps {
   onDelete?: () => void;
   onDuplicate?: () => void;
   onNavigate?: () => void;
+  saveLegacyOrderOnDragEnd?: boolean;
   key?: string | number;
 }
 
@@ -117,6 +123,7 @@ function DraggableProjectItem({
   onDelete,
   onDuplicate,
   onNavigate,
+  saveLegacyOrderOnDragEnd = true,
 }: DraggableProjectItemProps) {
   const ref = useRef(null);
   const dragHandleRef = useRef(null);
@@ -129,7 +136,7 @@ function DraggableProjectItem({
       isDragging: monitor.isDragging(),
     }),
     end: (item, monitor) => {
-      if (!isEditMode) {
+      if (!isEditMode || !saveLegacyOrderOnDragEnd) {
         return;
       }
       
@@ -866,7 +873,6 @@ export function ClassicHome({ onStartClick, isEditMode, onProjectClick, currentP
   
   // State for unified project creator
   const [showUnifiedProjectCreator, setShowUnifiedProjectCreator] = useState(false);
-  const closeUnifiedProjectCreator = useCallback(() => setShowUnifiedProjectCreator(false), []);
 
   // Function to clean up blank/invalid case studies
   const cleanupBlankCaseStudies = () => {
@@ -2352,6 +2358,10 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
     });
   }, []);
 
+  const work = useWorkSections(homePageContent, setHomePageContent, persistHomePageNow);
+  const allWorkProjects = useMemo(() => projects.map(mapRowToModernProjectData), [projects]);
+  const closeUnifiedProjectCreator = () => { work.creationSection.current = null; setShowUnifiedProjectCreator(false); };
+
   const patchUi = useCallback((patch: Partial<HomePageContentV2["ui"]>) => {
     setHomePageContent((c) => ({ ...c, ui: { ...c.ui, ...patch } }));
   }, []);
@@ -2892,6 +2902,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
         section_positions: projectData.sectionPositions || {},
         sort_order: 0,
         project_type: projectData.project_type || projectData.projectType || null,
+        project_links: projectData.projectLinks ?? projectData.project_links ?? [],
       };
 
       const createdProject = await createProject(supabaseProjectData);
@@ -2910,8 +2921,13 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
           await updateProject(createdProject.id, cleanup);
         }
 
+        const assigned = await work.projectCreated(createdProject.id);
         setShowUnifiedProjectCreator(false);
-        
+        if (!assigned) {
+          toast.error("Project created. Its section assignment is saved locally; retry the home save to publish it.");
+          return;
+        }
+
         // Navigate to the new project detail page
         const normalizedProject = normalizeProjectData(createdProject);
         const updateCallback = (updatedProject: ProjectData) => {
@@ -2924,7 +2940,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
     } catch (error) {
       console.error('❌ Error creating blank project:', error);
     }
-  }, [createProject, onProjectClick, handleUpdateProject, normalizeProjectData]);
+  }, [createProject, onProjectClick, handleUpdateProject, normalizeProjectData, work.projectCreated]);
 
   const handleDeleteProject = (projectId: string, projectTitle: string, type: 'caseStudies' | 'design') => {
     setDeleteConfirmation({ projectId, projectTitle, type });
@@ -2935,6 +2951,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
       const duplicated = await duplicateProject(projectId);
       if (duplicated) {
         console.log('✅ Project duplicated:', duplicated.id);
+        work.projectDuplicated(projectId, duplicated.id);
         setLocalCaseStudiesOrder(null);
         toast.success(`Created draft copy: "${duplicated.title}"`);
       } else {
@@ -2945,7 +2962,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
       console.error('❌ Error duplicating project:', error);
       toast.error('Could not duplicate case study. Please try again.');
     }
-  }, [duplicateProject]);
+  }, [duplicateProject, work.projectDuplicated]);
 
   const confirmDelete = async () => {
     if (!deleteConfirmation) return;
@@ -2956,6 +2973,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
       // Try to delete from Supabase first
       const success = await deleteProject(projectId);
       if (success) {
+        work.projectDeleted(projectId);
         console.log('✅ Project deleted from Supabase:', projectId);
     } else {
         console.log('⚠️ Supabase delete failed, trying localStorage...');
@@ -3116,7 +3134,9 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
   // Calculate which project types have projects
   const availableProjectTypes = useMemo(() => {
     const types = new Set<string>();
-    const source = localCaseStudiesOrder || sortedCaseStudies;
+    const source = homePageContent.workSections !== undefined
+      ? resolveWorkSections(homePageContent.workSections, allWorkProjects, null, isEditMode).flatMap((group) => group.projects)
+      : localCaseStudiesOrder || sortedCaseStudies;
     source.forEach((p) => {
       const projectType = p.projectType || (p as any).project_type;
       if (projectType) {
@@ -3125,7 +3145,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
     });
     const result = Array.from(types);
     return result;
-    }, [localCaseStudiesOrder, sortedCaseStudies]);
+    }, [localCaseStudiesOrder, sortedCaseStudies, homePageContent.workSections, allWorkProjects, isEditMode]);
 
   const visibleCaseStudyFilters = useMemo(() => {
     return homePageContent.ui.caseStudyFilters.filter((f) =>
@@ -3868,7 +3888,9 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
                 </div>
 
                 <div className="space-y-2">
-                  <h4 className="text-sm font-semibold">Section & filters</h4>
+                  <h4 className="text-sm font-semibold">Work & filters</h4>
+                  <WorkSectionsEditor loading={loading || homeContentLoading} sections={homePageContent.workSections} projects={allWorkProjects}
+                    onChange={work.changeSections} />
                   <Label className="text-xs">Case studies heading</Label>
                   <Input
                     value={homePageContent.ui.caseStudiesTitle}
@@ -4212,6 +4234,8 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
           >
             {homePageContent.ui.caseStudiesTitle}
           </motion.h2>
+          {isEditMode && <WorkSectionsEditor loading={loading || homeContentLoading} sections={homePageContent.workSections}
+            projects={allWorkProjects} onChange={work.changeSections} />}
           {/* Filter Buttons */}
           <motion.div
             initial={false}
@@ -4267,6 +4291,27 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
             initial={false}
             className="w-full">
             {/* Grid Container */}
+            {homePageContent.workSections !== undefined ? (
+              <WorkSections sections={homePageContent.workSections} projects={allWorkProjects}
+                filter={selectedProjectType} isEditMode={isEditMode}
+                featuredProjectId={homePageContent.ui.featuredCaseStudyId}
+                onChange={work.changeSections}
+                onCreate={(sectionId) => {
+                  work.creationSection.current = sectionId;
+                  setShowUnifiedProjectCreator(true);
+                }}
+                renderCard={(project, layout, index, onMove) => (
+                  <DraggableProjectItem project={project} index={index} saveLegacyOrderOnDragEnd={false}
+                    totalItems={projects.length} isEditMode={isEditMode}
+                    onMove={onMove}
+                    onClick={() => handleProjectClick(project, 'caseStudies')}
+                    onUpdate={(updated, skipRefetch) => handleUpdateProject(updated, 'caseStudies', skipRefetch)}
+                    onReplace={(file) => handleReplaceImage(project.id, file, 'caseStudies')}
+                    onDelete={isEditMode ? () => handleDeleteProject(project.id, project.title, 'caseStudies') : undefined}
+                    onDuplicate={isEditMode ? () => handleDuplicateProject(project.id) : undefined}
+                    onNavigate={() => handleNavigateToProject(project, 'caseStudies')} />
+                )} />
+            ) : (
             <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-6 max-w-4xl mx-auto px-4 md:px-8 py-8">
               {loading ? (
                 <ProjectCardSkeleton count={3} />
@@ -4323,6 +4368,7 @@ I designed the first touch screen insulin pump interface, revolutionizing how pe
                 </>
               )}
             </div>
+            )}
           </motion.div>
         </div>
       </section>

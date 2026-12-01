@@ -62,3 +62,19 @@ assert.match(essay, /href="\/project\/skype-for-android-skype-qik"/);
 assert.doesNotMatch(essay, /Hidden block|locked-project|Invalid figure/);
 assert.match(essay, /"@type":"Article"/);
 console.log('Public pages and posts render safely with verified canonical links');
+
+// Hidden Work sections must also stay out of the static homepage; direct routes remain available.
+const sectionProfile = { ...profile, hero_text: { workSections: [
+  { id: 'hidden', label: 'Hidden work', visible: false, projectIds: ['skype'] },
+  { id: 'empty', label: 'Empty work', visible: true, projectIds: [] },
+] } };
+const sectionPages = publicPageRoutes(sectionProfile, { about: false, contact: true, writing: true }, unlocked, []);
+const sectionHome = htmlForRoute(template, sectionPages[0], baseUrl);
+assert.doesNotMatch(sectionHome, /Hidden work|Empty work|href="\/project\/skype-for-android-skype-qik"/);
+sectionProfile.hero_text.workSections[0].visible = true;
+sectionProfile.hero_text.workSections[0].label = 'Selected products';
+const visibleHome = htmlForRoute(template, publicPageRoutes(sectionProfile, {}, unlocked, [])[0], baseUrl);
+assert.match(visibleHome, /Selected products/);
+assert.match(visibleHome, /href="\/project\/skype-for-android-skype-qik"/);
+assert.equal(unlocked[0].path, '/project/skype-for-android-skype-qik');
+console.log('Configured Work visibility is respected in static homepage output');

@@ -1,3 +1,4 @@
+import { WorkSectionsEditor } from "./WorkSectionsEditor";
 import {
   Suspense,
   useCallback,
@@ -153,7 +154,6 @@ export function ModernHomeHeroEditorPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   const homePageContentRef = useRef(homePageContent);
   homePageContentRef.current = homePageContent;
-
   const patchUi = useCallback(
     (patch: Partial<HomePageContentV2["ui"]>) => {
       setHomePageContent((c) => ({ ...c, ui: { ...c.ui, ...patch } }));
@@ -956,9 +956,12 @@ export function ModernHomeHeroEditorPanel({
 
           <section className="space-y-3 pt-2 border-t" style={{ borderColor: modern.border }}>
             <h3 className="text-sm font-semibold" style={modernFont}>
-              Case studies & filters
+              Work & filters
             </h3>
-            <ModernEditorField label="Section heading">
+            <WorkSectionsEditor loading={projectsLoading} sections={homePageContent.workSections} projects={projects.map((project) => ({
+              id: project.id, title: project.title, published: project.published, sortOrder: project.sort_order,
+            }))} onChange={(workSections) => setHomePageContent((current) => ({ ...current, workSections }))} />
+            <ModernEditorField label="Work heading">
               <Input
                 value={homePageContent.ui.caseStudiesTitle}
                 onChange={(e) => patchUi({ caseStudiesTitle: e.target.value })}

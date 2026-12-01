@@ -44,8 +44,15 @@ function homeBody(profile, projectEntries, pages) {
   const stats = (Array.isArray(payload?.stats) ? payload.stats : [])
     .filter((stat) => stat && stat.visible !== false)
     .map(({ value, label }) => escapeHtml([value, label].filter(Boolean).join(' ')));
+  const work = Array.isArray(payload?.workSections)
+    ? payload.workSections.filter((item) => item && item.visible !== false).map((item) => {
+      const entries = (Array.isArray(item.projectIds) ? item.projectIds : [])
+        .map((id) => projectEntries.find((entry) => entry.id === id)).filter(Boolean);
+      return entries.length ? section(item.label || 'Work', entryList(entries)) : '';
+    }).join('')
+    : section('Case studies', entryList(projectEntries));
   return (bio || paragraph(hero?.description || HOME_DESCRIPTION)) +
-    list(stats) + section('Case studies', entryList(projectEntries)) +
+    list(stats) + work +
     list(pages.map(({ path, title }) => link(path, title)));
 }
 

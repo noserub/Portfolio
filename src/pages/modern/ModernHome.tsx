@@ -1,4 +1,9 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { normalizeProjectLinks } from "../../lib/projectLinks";
+import { resolveWorkSections } from "../../lib/workSections";
+import { WorkSections } from "../../components/home/WorkSections";
+import { WorkSectionsEditor } from "../../components/home/WorkSectionsEditor";
+import { useWorkSections } from "../../hooks/useWorkSections";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Dispatch, type SetStateAction } from "react";
 import { ArrowRight, Edit2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import type { ProjectData } from "../../components/ProjectImage";
@@ -65,6 +70,8 @@ interface ModernHomeViewProps extends ModernHomeProps {
   onEditHomeContent?: () => void;
   heroEditorOpen?: boolean;
   heroEditor?: React.ReactNode;
+  setHomePageContent?: Dispatch<SetStateAction<HomePageContentV2>>;
+  persistHomePageNow?: (content: HomePageContentV2) => Promise<boolean>;
 }
 
 function ModernHomeView({
@@ -78,6 +85,8 @@ function ModernHomeView({
   onEditHomeContent,
   heroEditorOpen = false,
   heroEditor,
+  setHomePageContent,
+  persistHomePageNow,
 }: ModernHomeViewProps) {
   const {
     projects,
@@ -89,6 +98,9 @@ function ModernHomeView({
     reorderProjects,
   } = useProjects();
   const caseStudies = useModernCaseStudies(projects, projectsLoading, isEditMode);
+  const work = useWorkSections(homePageContent, setHomePageContent, persistHomePageNow);
+  const allWorkProjects = useMemo(() => projects.map(mapRowToModernProjectData), [projects]);
+
   const { queueSave, flushSave } = useCaseStudyReorderSave();
 
   const [filter, setFilter] = useState<string>("all");
@@ -137,12 +149,14 @@ function ModernHomeView({
 
   const visibleFilters = useMemo(() => {
     const types = new Set<string>();
-    caseStudies.forEach((p) => {
+    (homePageContent.workSections !== undefined
+      ? resolveWorkSections(homePageContent.workSections, allWorkProjects, null, isEditMode).flatMap((group) => group.projects)
+      : caseStudies).forEach((p) => {
       const t = p.projectType || (p as { project_type?: string }).project_type;
       if (t) types.add(t);
     });
     return homePageContent.ui.caseStudyFilters.filter((f) => types.has(f.id));
-  }, [caseStudies, homePageContent.ui.caseStudyFilters]);
+  }, [caseStudies, allWorkProjects, isEditMode, homePageContent.workSections, homePageContent.ui.caseStudyFilters]);
 
   useEffect(() => {
     if (
@@ -261,26 +275,28 @@ function ModernHomeView({
     async (projectId: string) => {
       const duplicated = await duplicateProject(projectId);
       if (duplicated) {
+        work.projectDuplicated(projectId, duplicated.id);
         setLocalCaseStudiesOrder(null);
         toast.success(`Created draft copy: "${duplicated.title}"`);
       } else {
         toast.error("Could not duplicate case study.");
       }
     },
-    [duplicateProject],
+    [duplicateProject, work.projectDuplicated],
   );
 
   const confirmDelete = useCallback(async () => {
     if (!deleteConfirmation) return;
     const ok = await deleteProject(deleteConfirmation.projectId);
     if (ok) {
+      work.projectDeleted(deleteConfirmation.projectId);
       setLocalCaseStudiesOrder(null);
       toast.success("Case study deleted.");
     } else {
       toast.error("Could not delete case study.");
     }
     setDeleteConfirmation(null);
-  }, [deleteConfirmation, deleteProject]);
+  }, [deleteConfirmation, deleteProject, work.projectDeleted]);
 
   const handleCreateUnifiedProject = useCallback(
     async (projectData: Record<string, unknown>) => {
@@ -295,7 +311,7 @@ function ModernHomeView({
 
         const createdProject = await createProject({
           user_id: user.id,
-          title: String(projectData.title ?? "New case study"),
+          title: String(projectData.title ?? "New project"),
           description: String(projectData.description ?? ""),
           url: String(projectData.url ?? ""),
           position_x: Number((projectData.position as { x?: number })?.x ?? 50),
@@ -320,6 +336,7 @@ function ModernHomeView({
           solution_cards_position: (projectData.solutionCardsPosition as string | null) ?? null,
           section_positions: (projectData.sectionPositions as Record<string, unknown>) ?? {},
           sort_order: 0,
+          project_links: normalizeProjectLinks(projectData.projectLinks ?? projectData.project_links),
           project_type: (projectData.project_type ?? projectData.projectType ?? null) as string | null,
         });
 
@@ -328,6 +345,12 @@ function ModernHomeView({
           return;
         }
 
+        const assigned = await work.projectCreated(createdProject.id);
+        if (!assigned) {
+          setShowUnifiedProjectCreator(false);
+          toast.error("Project created. Its section assignment is saved locally; retry the home save to publish it.");
+          return;
+        }
         setShowUnifiedProjectCreator(false);
         setLocalCaseStudiesOrder(null);
         const normalized = mapRowToModernProjectData(createdProject);
@@ -336,7 +359,7 @@ function ModernHomeView({
         toast.error("Could not create case study.");
       }
     },
-    [createProject, onProjectClick],
+    [createProject, onProjectClick, work.projectCreated],
   );
 
   const heroText = homePageContent.hero;
@@ -396,7 +419,8 @@ function ModernHomeView({
     }
   }, [cropDraft, cancelCrop, updateProject, onProjectUpdate]);
 
-  const renderCard = (project: ProjectData, layout: "regular" | "wide", index?: number) => {
+  const renderCard = (project: ProjectData, layout: "regular" | "wide", index?: number,
+    sectionMove?: (dragId: string, hoverId: string) => void) => {
     const isCropping = croppingProjectId === project.id;
     const common = {
       project,
@@ -424,8 +448,8 @@ function ModernHomeView({
         <ModernDraggableCaseStudyCard
           key={project.id}
           index={index}
-          onMove={moveCaseStudy}
-          onSaveOrderOnDragEnd={handleSaveOrderOnDragEnd}
+          onMove={sectionMove ?? moveCaseStudy}
+          onSaveOrderOnDragEnd={sectionMove ? () => {} : handleSaveOrderOnDragEnd}
           {...common}
         />
       );
@@ -568,10 +592,10 @@ function ModernHomeView({
                     type="button"
                     className="modern-home-hero-editor__btn modern-home-hero-editor__btn--primary"
                     style={modernFont}
-                    onClick={() => setShowUnifiedProjectCreator(true)}
+                    onClick={() => { work.creationSection.current = null; setShowUnifiedProjectCreator(true); }}
                   >
                     <Plus className="w-3.5 h-3.5" aria-hidden />
-                    New case study
+                    New project
                   </button>
                 ) : null}
                 {visibleFilters.length > 1 ? <>
@@ -608,10 +632,12 @@ function ModernHomeView({
 
         <div className={`${modernLayout.sectionX} ${modernLayout.belowDividerPt} modern-case-studies-grid`}>
           <div className={modernLayout.container}>
-            {isEditMode ? (
+            {isEditMode && <WorkSectionsEditor loading={projectsLoading || homeContentLoading} sections={homePageContent.workSections}
+              projects={allWorkProjects} onChange={work.changeSections} />}
+            {isEditMode && homePageContent.workSections === undefined ? (
               <p className="modern-home-edit-hint" style={modernFont}>
                 Drafts are visible here only in edit mode. Drag the grip to reorder. Use{" "}
-                <strong>Published / Draft</strong> to control visibility, or <strong>New case study</strong> to add
+                <strong>Published / Draft</strong> to control visibility, or <strong>New project</strong> to add
                 one. Filter chips are edited in <strong>Edit home content</strong> → Case studies &amp; filters.
               </p>
             ) : null}
@@ -619,10 +645,20 @@ function ModernHomeView({
               <p className="text-sm" style={{ color: modern.muted }}>
                 Loading case studies…
               </p>
+            ) : homePageContent.workSections !== undefined ? (
+              <WorkSections sections={homePageContent.workSections} projects={allWorkProjects}
+                filter={filter} isEditMode={isEditMode} modern
+                featuredProjectId={homePageContent.ui.featuredCaseStudyId}
+                onChange={work.changeSections}
+                onCreate={(sectionId) => {
+                  work.creationSection.current = sectionId;
+                  setShowUnifiedProjectCreator(true);
+                }}
+                renderCard={renderCard} />
             ) : filtered.length === 0 ? (
               <p className="text-sm" style={{ color: modern.muted }}>
                 {isEditMode
-                  ? "No case studies match this filter. Create one with New case study."
+                  ? "No case studies match this filter. Create one with New project."
                   : "No published case studies match this filter."}
               </p>
             ) : (
@@ -652,11 +688,11 @@ function ModernHomeView({
                     type="button"
                     className="modern-case-studies-add-card"
                     style={modernFont}
-                    onClick={() => setShowUnifiedProjectCreator(true)}
+                    onClick={() => { work.creationSection.current = null; setShowUnifiedProjectCreator(true); }}
                   >
                     <Plus className="w-8 h-8" style={{ color: modern.accent }} aria-hidden />
                     <span className="text-sm font-medium" style={{ color: modern.text }}>
-                      New case study
+                      New project
                     </span>
                   </button>
                 ) : null}
@@ -696,7 +732,7 @@ function ModernHomeView({
         >
           <UnifiedProjectCreator
             isOpen={showUnifiedProjectCreator}
-            onClose={() => setShowUnifiedProjectCreator(false)}
+            onClose={() => { work.creationSection.current = null; setShowUnifiedProjectCreator(false); }}
             onCreateProject={handleCreateUnifiedProject}
             isEditMode
           />
@@ -767,6 +803,8 @@ function ModernHomeEdit(props: ModernHomeProps) {
       isEditMode
       homePageContent={homePageContent}
       homeContentLoading={homeContentLoading}
+      setHomePageContent={setHomePageContent}
+      persistHomePageNow={persistHomePageNow}
       onEditHomeContent={openHeroEditor}
       heroEditorOpen={heroEditorOpen}
       heroEditor={heroEditor}

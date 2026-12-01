@@ -76,6 +76,8 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
   const homePageContentRef = useRef<HomePageContentV2>(homePageContent);
   homePageContentRef.current = homePageContent;
 
+  const serverRevisionRef = useRef<{ owner: string; revision: string | null } | null>(null);
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const homeContentFingerprint = useCallback((content: HomePageContentV2): string => {
     const { _clientSavedAt: _ignored, ...rest } = content;
@@ -174,6 +176,8 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
           return result.data as { hero_text: unknown; updated_at: string | null } | null;
         })();
 
+        if (gen !== heroLoadGenerationRef.current) return;
+        serverRevisionRef.current = { owner: portfolioOwnerId, revision: row?.updated_at ?? null };
         const raw = row?.hero_text;
         const heroTextMissing =
           raw == null ||
@@ -288,7 +292,13 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
     };
   }, [bumpBio, setIsEditingHero]);
 
-  const persistHomePageNow = useCallback(async (content: HomePageContentV2): Promise<boolean> => {
+  const persistHomePageContent = useCallback(async (content: HomePageContentV2): Promise<boolean> => {
+    if (content.workSections?.some((section) => !section.label.trim())) {
+      writeHomePageToLocalStorage(content);
+      toast.error("Enter a label for every Work section before saving.", { id: "work-section-label" });
+      return false;
+    }
+    const submittedFingerprint = homeContentFingerprint(content);
     if (!shouldPersistHomePageContent(content)) {
       toast.error("Nothing to save yet. Add headline or intro copy first.");
       return false;
@@ -309,10 +319,12 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
 
     const applyRowFromServer = (row: { hero_text: unknown; updated_at: string | null }) => {
       const next = migrateLegacyWelcomeGreeting(parseStoredHomeContent(row.hero_text ?? {}));
-      writeHomePageToLocalStorage(next);
+      // A completed request must not replace edits made while it was in flight.
+      const hasNewerEdits = homeContentFingerprint(homePageContentRef.current) !== submittedFingerprint;
+      if (!hasNewerEdits) writeHomePageToLocalStorage(next);
       setShowHeroCloudNotice(false);
       setHeroDraftAheadOfCloud(false);
-      if (!isEditingHeroRef.current) {
+      if (!isEditingHeroRef.current && !hasNewerEdits) {
         // Prevent save loops: Supabase echoes can differ only by metadata/timestamp.
         // Only update React state if meaningful home content actually changed.
         const currentFp = homeContentFingerprint(homePageContentRef.current);
@@ -353,12 +365,28 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
           writerId,
         );
 
-        const { data: updatedRow, error: updateError } = await supabase
+        const { data: existingRow, error: readError } = await supabase
           .from("profiles")
-          .update({ hero_text: payload })
-          .eq("id", writerId)
           .select("hero_text, updated_at")
+          .eq("id", writerId)
           .maybeSingle();
+        if (readError) throw readError;
+        const existingProfile = existingRow as { hero_text: unknown; updated_at: string | null } | null;
+        const known = serverRevisionRef.current;
+        if (known?.owner === writerId && known.revision !== (existingProfile?.updated_at ?? null)) {
+          setHeroDraftAheadOfCloud(true);
+          toast.error("Home content changed in another session. Your draft is retained on this device. Reload and reconcile before publishing.", { id: "home-save-conflict", duration: 10000 });
+          return false;
+        }
+        const cloudSafePayload = payload;
+
+        let update = supabase.from("profiles").update({ hero_text: cloudSafePayload }).eq("id", writerId);
+        if (existingProfile) {
+          update = existingProfile.updated_at == null
+            ? update.is("updated_at", null)
+            : update.eq("updated_at", existingProfile.updated_at);
+        }
+        const { data: updatedRow, error: updateError } = await update.select("hero_text, updated_at").maybeSingle();
 
         if (updateError) {
           const isNoRow =
@@ -379,10 +407,16 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
 
         if (updatedRow) {
           console.log("✅ Home page: Supabase hero_text saved (confirmed from server)");
+          serverRevisionRef.current = { owner: writerId, revision: (updatedRow as { updated_at: string | null }).updated_at ?? null };
           applyRowFromServer(updatedRow as { hero_text: unknown; updated_at: string | null });
           return true;
         }
 
+        if (existingRow) {
+          setHeroDraftAheadOfCloud(true);
+          toast.error("Home content changed during this save. Your local draft is retained; reload and reconcile before publishing.", { id: "home-save-conflict", duration: 10000 });
+          return false;
+        }
         console.log("📝 Profile not found, creating new profile row for home content...");
         const { data: insertedRow, error: insertError } = await supabase
           .from("profiles")
@@ -408,6 +442,7 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
         }
         if (insertedRow) {
           console.log("✅ Home page: Supabase hero_text saved (new profile row)");
+          serverRevisionRef.current = { owner: writerId, revision: (insertedRow as { updated_at: string | null }).updated_at ?? null };
           applyRowFromServer(insertedRow as { hero_text: unknown; updated_at: string | null });
           return true;
         }
@@ -441,6 +476,14 @@ export function useHomePageContent(options: UseHomePageContentOptions) {
       return false;
     }
   }, [bumpBio, isEditingHeroRef, homeContentFingerprint]);
+
+  // Serialize profile writes so overlapping autosaves cannot publish out of order.
+  const persistHomePageNow = useCallback((content: HomePageContentV2): Promise<boolean> => {
+    const snapshot = structuredClone(content);
+    const task = saveQueueRef.current.then(() => persistHomePageContent(snapshot));
+    saveQueueRef.current = task.catch(() => undefined);
+    return task;
+  }, [persistHomePageContent]);
 
   const clearDebouncedHeroSave = useCallback(() => {
     if (saveTimeoutRef.current) {
