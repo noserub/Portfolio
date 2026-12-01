@@ -91,6 +91,7 @@ interface CaseStudySectionsProps {
   onRemoveSolutionCards?: () => void;
   onMoveMarkdownSection?: (sectionTitle: string, direction: 'up' | 'down', layoutKeys: string[]) => void;
   sectionPositions?: Record<string, number>;
+  onCardTruncationChange?: (sectionId: string, enabled: boolean) => void;
   actualPositions?: {
     projectImages: number;
     videos: number;
@@ -103,8 +104,10 @@ interface CaseStudySectionsProps {
   onKeyFeaturesColumnsChange?: (columns: 1 | 2 | 3) => void;
   researchInsightsColumns?: 1 | 2 | 3;
   onResearchInsightsColumnsChange?: (columns: 1 | 2 | 3) => void;
-  /** 0 = show full Key decisions cards. 1–6 = collapse after that many sentences. `<!-- more -->` in a card always wins. */
+  /** 0 shows full cards. Positive values clamp lines, with an optional manual fold. */
   decisionPreviewSentences?: number;
+  decisionColumns?: 1 | 2 | 3;
+  onDecisionColumnsChange?: (columns: 1 | 2 | 3) => void;
   onDecisionPreviewSentencesChange?: (count: number) => void;
   /** Lucide icons on My role subsection cards and similar. Off by default. */
   caseStudyDecorativeIcons?: boolean;
@@ -382,7 +385,11 @@ function KeyDecisionCard({
     const el = bodyRef.current;
     if (!el) return;
     if (isExpanded) return;
-    setOverflows(el.scrollHeight > el.clientHeight + 1);
+    const measureOverflow = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    measureOverflow();
+    const observer = new ResizeObserver(measureOverflow);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [collapsedMarkdown, clampLines, isExpanded]);
 
   const showToggle = clampLines === 0 ? false : hasMarkedRest || overflows;
@@ -414,7 +421,7 @@ function KeyDecisionCard({
           }
         >
           <MarkdownRenderer
-            content={isExpanded ? expandedMarkdown : collapsedMarkdown}
+            content={clampLines === 0 || isExpanded ? expandedMarkdown : collapsedMarkdown}
             variant="compact"
           />
         </div>
@@ -471,6 +478,10 @@ export function CaseStudySections({
   onKeyFeaturesColumnsChange,
   researchInsightsColumns = 3,
   onResearchInsightsColumnsChange,
+  sectionPositions = {},
+  onCardTruncationChange,
+  decisionColumns = 2,
+  onDecisionColumnsChange,
   decisionPreviewSentences = 2,
   onDecisionPreviewSentencesChange,
   caseStudyDecorativeIcons = false,
@@ -2359,6 +2370,28 @@ export function CaseStudySections({
         }
         
         const config = getSectionConfig(section.title);
+        const truncationId = section.id || section.title;
+        const truncationSetting = sectionPositions[`__CARD_TRUNCATION__:${truncationId}`];
+        const truncateCards = truncationSetting === undefined
+          ? !section.title.toLowerCase().includes("my role")
+          : truncationSetting === 1;
+        const truncationControl = isEditMode && onCardTruncationChange && (
+          <div className="flex items-center gap-1">
+            <span className="text-xs text-muted-foreground">Card text</span>
+            {[{ enabled: true, label: "Truncate" }, { enabled: false, label: "Show all" }].map((option) => (
+              <Button
+                key={option.label}
+                size="sm"
+                variant={truncateCards === option.enabled ? "default" : "outline"}
+                aria-pressed={truncateCards === option.enabled}
+                onClick={() => onCardTruncationChange(truncationId, option.enabled)}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+        );
+
 
         // Special handling for My role & impact section (also matches "My role")
         if (section.panelType !== "key-features" && section.title.toLowerCase().includes("my role")) {
@@ -2407,6 +2440,20 @@ export function CaseStudySections({
 
           // Helper function to render a single card
           const renderRoleCard = (subsection: { title: string; content: string }, cardKey: string) => {
+            if (truncateCards) {
+              const roleKey = 10000 + subsections.indexOf(subsection);
+              return (
+                <KeyDecisionCard
+                  key={cardKey}
+                  title={subsection.title}
+                  body={subsection.content.trim()}
+                  clampLines={3}
+                  gradient={portfolioSectionGradientAt(6)}
+                  isExpanded={expandedCards.has(roleKey)}
+                  onToggle={() => toggleCard(roleKey)}
+                />
+              );
+            }
             const SubIcon = iconMap[subsection.title] || Target;
             const iconColor = colorMap[subsection.title] || "text-blue-600 dark:text-blue-400";
             
@@ -2525,7 +2572,8 @@ export function CaseStudySections({
               <div className="mb-8 flex items-center justify-between">
                 <h2>{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 flex-wrap">
+                    {truncationControl}
                     {/* Move up/down arrows */}
                     {index > 0 && (
                       <Button
@@ -2672,7 +2720,8 @@ export function CaseStudySections({
               <div className="mb-8 flex items-center justify-between">
                 <h2>{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
-                  <div className="flex gap-2 items-center">
+                  <div className="flex gap-2 items-center flex-wrap">
+                    {truncationControl}
                     {/* Grid Columns Control */}
                     {onResearchInsightsColumnsChange && (
                       <div className="flex items-center gap-2 mr-2">
@@ -2816,7 +2865,7 @@ export function CaseStudySections({
                   const charThreshold = charThresholdMap[activeColumns];
                   const collapsedHeight = collapsedHeightMap[activeColumns];
                   
-                  const hasMore = contentLines.length > 3 || fullContent.length > charThreshold;
+                  const hasMore = truncateCards && (contentLines.length > 3 || fullContent.length > charThreshold);
                   const showGradient = hasMore && !isExpanded;
                   
                   console.log('🔍 Research insight card:', {
@@ -3095,6 +3144,21 @@ export function CaseStudySections({
                 <h2>{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
                   <div className="flex gap-2 items-center flex-wrap">
+                    {onDecisionColumnsChange && (
+                      <div className="flex items-center gap-1">
+                        {([1, 2, 3] as const).map((columns) => (
+                          <Button
+                            key={columns}
+                            size="sm"
+                            variant={decisionColumns === columns ? "default" : "outline"}
+                            onClick={() => onDecisionColumnsChange(columns)}
+                            aria-pressed={decisionColumns === columns}
+                          >
+                            {columns}-up
+                          </Button>
+                        ))}
+                      </div>
+                    )}
                     {onDecisionPreviewSentencesChange && (
                       <div className="flex items-center gap-1 mr-1">
                         <span className="text-xs text-muted-foreground whitespace-nowrap">Collapsed:</span>
@@ -3200,7 +3264,7 @@ export function CaseStudySections({
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className={`grid grid-cols-1 gap-6 ${decisionColumns === 3 ? "md:grid-cols-3" : decisionColumns === 2 ? "md:grid-cols-2" : ""}`}>
                   {decisionCards.map((decision, idx) => {
                     const decisionKey = 9000 + idx;
                     return (
@@ -3286,6 +3350,7 @@ export function CaseStudySections({
                         <ArrowDown className="w-4 h-4" />
                       </Button>
                     )}
+                    {truncationControl}
                     {onKeyFeaturesColumnsChange && (
                       <div className="flex gap-1 mr-2">
                         {([1, 2, 3] as const).map(columns => (
@@ -3375,9 +3440,9 @@ export function CaseStudySections({
                     const contentLines = feature.description.trim().split('\n');
                     const nonemptyLineIndexes = contentLines.flatMap((line, index) => line.trim() ? [index] : []);
                     const previewEnd = (nonemptyLineIndexes[1] ?? nonemptyLineIndexes[0] ?? -1) + 1;
-                    const previewContent = contentLines.slice(0, previewEnd).join('\n');
+                    const previewContent = truncateCards ? contentLines.slice(0, previewEnd).join('\n') : feature.description.trim();
                     const remainingContent = contentLines.slice(previewEnd).join('\n').trim();
-                    const hasMore = Boolean(remainingContent);
+                    const hasMore = truncateCards && Boolean(remainingContent);
                     
                     const gradient = portfolioSectionGradientAt(5);
                     
@@ -3503,7 +3568,8 @@ export function CaseStudySections({
               <div className="mb-8 flex items-center justify-between">
                 <h2>{section.title}</h2>
                 {isEditMode && editingSection !== section.id && (
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 flex-wrap">
+                    {truncationControl}
                     {/* Move up/down arrows */}
                     {index > 0 && (
                       <Button
@@ -3598,8 +3664,8 @@ export function CaseStudySections({
                   // Get first line as preview (usually the competitor name/description)
                   const contentLines = competitor.content.trim().split('\n').filter(line => line.trim());
                   const previewLines = contentLines.slice(0, 2);
-                  const previewContent = previewLines.join('\n');
-                  const hasMore = contentLines.length > 2;
+                  const previewContent = truncateCards ? previewLines.join('\n') : competitor.content.trim();
+                  const hasMore = truncateCards && contentLines.length > 2;
                   
                   return (
                     <motion.div

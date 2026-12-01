@@ -5218,6 +5218,47 @@ export function ClassicProjectDetail({
               } as any;
               persistUpdate(updatedProject);
             }}
+            sectionPositions={sectionPositions}
+            onCardTruncationChange={(sectionId, enabled) => {
+              const updatedSectionPositions = {
+                ...sectionPositions,
+                [`__CARD_TRUNCATION__:${sectionId}`]: enabled ? 1 : 0,
+              };
+              setSectionPositions(updatedSectionPositions);
+              persistUpdate({
+                ...project,
+                title: editedTitle,
+                description: editedDescription,
+                projectType: editedProjectType,
+                caseStudyContent,
+                caseStudyImages: caseStudyImagesRef.current,
+                flowDiagramImages: flowDiagramImagesRef.current,
+                videoItems: videoItemsRef.current,
+                sectionPositions: updatedSectionPositions,
+                section_positions: updatedSectionPositions,
+              } as any);
+            }}
+            decisionColumns={([1, 2, 3].includes(Number(sectionPositions.__DECISION_COLUMNS__))
+              ? Number(sectionPositions.__DECISION_COLUMNS__) : 2) as 1 | 2 | 3}
+            onDecisionColumnsChange={(columns) => {
+              const updatedSectionPositions = {
+                ...sectionPositions,
+                __DECISION_COLUMNS__: columns,
+              };
+              setSectionPositions(updatedSectionPositions);
+              persistUpdate({
+                ...project,
+                title: editedTitle,
+                description: editedDescription,
+                projectType: editedProjectType,
+                caseStudyContent,
+                caseStudyImages: caseStudyImagesRef.current,
+                flowDiagramImages: flowDiagramImagesRef.current,
+                videoItems: videoItemsRef.current,
+                sectionPositions: updatedSectionPositions,
+                section_positions: updatedSectionPositions,
+              } as any);
+            }}
             decisionPreviewSentences={decisionPreviewSentences}
             onDecisionPreviewSentencesChange={(count) => {
               setDecisionPreviewSentences(count);
