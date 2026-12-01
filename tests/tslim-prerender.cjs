@@ -32,13 +32,13 @@ for (const text of ['<h2>Overview</h2>', '<h3>Design</h3>', 'Lead Interaction De
 }
 assert.ok(html.includes('$&amp; &lt;/script&gt;'));
 assert.doesNotMatch(html, /Hidden (?:legacy|JSON) copy|<script>alert/);
-const schemas = [...html.matchAll(/data-prerendered-case-study>(.*?)<\/script>/g)].map((match) => JSON.parse(match[1]));
+const schemas = [...html.matchAll(/data-prerendered-case-study="[^"]+">(.*?)<\/script>/g)].map((match) => JSON.parse(match[1]));
 assert.deepEqual(schemas.map((schema) => schema['@type']), ['Article', 'BreadcrumbList']);
 assert.equal(schemas[0].url, site + canonical);
 assert.deepEqual(redirects.find(({ source }) => source === alias), {
   source: alias, destination: canonical, permanent: true,
 });
-assert.deepEqual(mergeProjectEntries([legacy, project], [legacy], publicRow).map(({ path }) => path), [canonical]);
+assert.deepEqual(mergeProjectEntries([legacy, project], publicRow).map(({ path }) => path), [canonical]);
 
 for (const [rows, options] of [
   [[legacy], production],
@@ -47,7 +47,7 @@ for (const [rows, options] of [
   [[], { ...production, verified: false }],
 ]) {
   assert.equal(selectTslimProject(rows, [legacy], options), null);
-  assert.deepEqual(mergeProjectEntries(rows, [legacy], null), []);
+  assert.deepEqual(mergeProjectEntries(rows, null), []);
 }
 const unavailable = htmlForRoute(template, { path: canonical, noindex: true }, site);
 assert.match(unavailable, /name="robots" content="noindex, follow"/);

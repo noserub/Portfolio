@@ -1188,6 +1188,9 @@ function AppShell() {
       }
 
       if (rows?.length) {
+        const canonicalMatch = rows.find((p) => createSlug(String(p.title ?? "")) === targetSlug)
+          ?? rows.find((p) => canonicalProjectSlug(createSlug(String(p.title ?? ""))) === targetSlug);
+        if (canonicalMatch) return mapSupabaseProjectRowToProjectData(canonicalMatch);
         const raw = rows.find((p) => {
           const projectSlug = createSlug(String(p.title ?? ""));
           return (

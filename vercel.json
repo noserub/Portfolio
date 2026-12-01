@@ -3,6 +3,16 @@
   "outputDirectory": "dist",
   "redirects": [
     {
+      "source": "/home",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/project/skype-for-android-skype-qik-",
+      "destination": "/project/skype-for-android-skype-qik",
+      "permanent": true
+    },
+    {
       "source": "/project/tandem-diabetes-care",
       "destination": "/project/tslim-insulin-pump",
       "permanent": true
@@ -11,12 +21,21 @@
       "source": "/project/ask-oracle-in-myoracle",
       "destination": "/project/enterprise-ai-assistant-for-internal-knowledge-work",
       "permanent": true
+    },
+    {
+      "source": "/project/from-conference-demo-to-01-source-grounded-ai-workspace",
+      "destination": "/project/enterprise-ai-assistant-for-internal-knowledge-work",
+      "permanent": true
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|api/|share/).*)",
+      "source": "/",
       "destination": "/index.html"
+    },
+    {
+      "source": "/((?!assets/|api/|share/).*)",
+      "destination": "/_spa.html"
     }
   ],
   "headers": [

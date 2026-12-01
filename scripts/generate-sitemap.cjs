@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 /*
   Generates sitemap.xml, robots.txt, llms.txt, and llms-full.txt into dist/ after build.
-  Static routes plus /project/{slug} from published Supabase projects when
-  SUPABASE_SERVICE_ROLE_KEY + VITE_SUPABASE_URL (or SUPABASE_URL) are set.
-  Falls back to portfolio-backup-*.json titles when Supabase is unavailable.
+  Public content is verified with Supabase unless the reviewed snapshot is explicitly selected.
  */
 const fs = require('fs');
 const path = require('path');
 const projectRouteAliases = require('../src/data/project-route-aliases.json');
 const { renderCaseStudyBody } = require('./prerender-case-study.cjs');
+const { publicPageRoutes, writingBody } = require('./prerender-public-pages.cjs');
 const {
   DEFAULT_AUTHOR,
   SITE_NAME,
@@ -17,7 +16,6 @@ const {
   HOME_OG_DESCRIPTION,
   ABOUT_DESCRIPTION,
   WRITING_INDEX_DESCRIPTION,
-  FALLBACK_WRITING_POSTS,
   buildDefaultOgImageUrl,
 } = require('./seo-defaults.cjs');
 const {
@@ -47,18 +45,25 @@ function slugify(title) {
 }
 
 function isTslim(slug) {
-  return slug === TSLIM_SLUG || Object.hasOwn(projectRouteAliases, slug);
+  return canonicalProjectSlug(slug) === TSLIM_SLUG;
+}
+
+function canonicalProjectSlug(slug) {
+  return Object.hasOwn(projectRouteAliases, slug) ? projectRouteAliases[slug] : slug;
 }
 
 function projectContent(row) {
   return {
+    id: row.id,
     title: String(row.title || '').trim(),
+    slug: slugify(row.title),
     description: typeof row.description === 'string' ? row.description.trim() : '',
     caseStudyContent: typeof row.case_study_content === 'string' ? row.case_study_content : '',
     caseStudySidebars: row.case_study_sidebars,
     sectionPositions: row.section_positions,
     published: row.published,
     requiresPassword: row.requires_password,
+    lastmod: typeof row.updated_at === 'string' ? row.updated_at.split('T')[0] : null,
   };
 }
 
@@ -105,246 +110,73 @@ function llmsLinkLine(title, url, description) {
   return desc ? `- [${safeTitle}](${url}): ${desc}` : `- [${safeTitle}](${url})`;
 }
 
-function loadSnapshotWriting() {
-  try {
-    const file = path.join(ROOT, "src", "data", "publishedSnapshot.json");
-    if (!fs.existsSync(file)) return [];
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    const posts = Array.isArray(data?.writingPosts) ? data.writingPosts : [];
-    return posts
-      .filter((post) => post && post.published !== false && String(post.slug || "").trim())
-      .map((post) => ({
-        slug: String(post.slug).trim(),
-        title: post.title,
-        excerpt: typeof post.excerpt === "string" ? post.excerpt.trim() : "",
-        heroImage: typeof post.hero_image === "string" ? post.hero_image.trim() : "",
-        publishedAt:
-          typeof post.published_at === "string" && post.published_at ? post.published_at : null,
-        blocks: post.blocks,
-        lastmod:
-          typeof post.updated_at === "string" && post.updated_at
-            ? post.updated_at.split("T")[0]
-            : null,
-      }));
-  } catch (_) {
-    return [];
-  }
+function loadPublishedSnapshot() {
+  return require('../src/data/publishedSnapshot.json');
 }
 
-function loadSnapshotProjects({ includeUnavailable = false } = {}) {
-  try {
-    const file = path.join(ROOT, "src", "data", "publishedSnapshot.json");
-    if (!fs.existsSync(file)) return [];
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    const projects = Array.isArray(data?.projects) ? data.projects : [];
-    return projects
-      .filter((project) => project && (includeUnavailable ||
-        (project.published !== false && project.requires_password !== true)))
-      .map(projectContent)
-      .filter((project) => project.title);
-  } catch (_) {
-    return [];
-  }
+function writingContent(row) {
+  const slug = String(row.slug || '').trim();
+  if (row.published !== true || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
+  return {
+    id: row.id,
+    slug,
+    path: `/writing/${slug}`,
+    title: row.title,
+    description: typeof row.excerpt === 'string' ? row.excerpt.trim() : '',
+    heroImage: typeof row.hero_image === 'string' ? row.hero_image.trim() : '',
+    publishedAt: row.published_at || null,
+    blocks: row.blocks,
+    lastmod: typeof row.updated_at === 'string' ? row.updated_at.split('T')[0] : null,
+  };
 }
 
-function loadLocalProjects() {
-  const fromSnapshot = loadSnapshotProjects();
-  if (fromSnapshot.length) return fromSnapshot;
-  try {
-    const candidates = fs
-      .readdirSync(ROOT)
-      .filter((name) => /^portfolio-backup-.*\.json$/i.test(name))
-      .map((name) => ({
-        fullPath: path.join(ROOT, name),
-        mtimeMs: fs.statSync(path.join(ROOT, name)).mtimeMs,
-      }))
-      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+const ownerId = () => process.env.VITE_PUBLIC_PORTFOLIO_OWNER_ID ||
+  process.env.SUPABASE_PORTFOLIO_OWNER_ID || '7cd2752f-93c5-46e6-8535-32769fb10055';
 
-    if (candidates.length > 0) {
-      const newest = candidates[0];
-      const raw = fs.readFileSync(newest.fullPath, 'utf8');
-      const data = JSON.parse(raw);
-      const caseStudies = Array.isArray(data?.caseStudies) ? data.caseStudies : [];
-      return caseStudies
-        .map((p) => {
-          if (!p || typeof p.title !== 'string' || !p.title.trim()) return null;
-          return {
-            title: p.title.trim(),
-            description: typeof p.description === 'string' ? p.description.trim() : '',
-            caseStudyContent:
-              typeof p.case_study_content === 'string' ? p.case_study_content : '',
-          };
-        })
-        .filter(Boolean);
-    }
-  } catch (_) {}
-  return [];
-}
-
-async function fetchProfileForLlms(supabase, ownerId) {
-  if (!ownerId) return {};
-  try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('resume_url')
-      .eq('id', ownerId)
-      .maybeSingle();
-    if (error) {
-      console.warn('⚠️ llms.txt: profile query failed:', error.message);
-      return {};
-    }
-    return {
-      resumeUrl: typeof data?.resume_url === 'string' ? data.resume_url.trim() : '',
-    };
-  } catch (_) {
-    return {};
-  }
-}
-
-async function fetchPublishedSlugsFromSupabase() {
+async function fetchPublicContent() {
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const publicKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY;
-  const key = serviceKey || publicKey;
-  if (!url || !key) {
-    return { projects: [], profile: {}, verified: false };
-  }
+  const publicKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
+  const key = publicKey || serviceKey;
+  if (!url || !key) return {};
 
   const { createClient } = require('@supabase/supabase-js');
   const supabase = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(8000) }) },
   });
-
-  const ownerId =
-    process.env.VITE_PUBLIC_PORTFOLIO_OWNER_ID || process.env.SUPABASE_PORTFOLIO_OWNER_ID || '';
-
-  let data;
-  let error;
-  let profile = {};
-  if (serviceKey) {
-    let q = supabase
-      .from('projects')
-      .select('title, description, updated_at, sort_order, case_study_content, case_study_sidebars, section_positions, published, requires_password, user_id')
-      .eq('published', true)
-      .order('sort_order', { ascending: true, nullsFirst: false });
-    if (ownerId) {
-      q = q.eq('user_id', ownerId);
+  const owner = ownerId();
+  const profileFields = 'email,resume_url,hero_text,about_hero_headline,about_hero_lead,bio_paragraph_1,bio_paragraph_2,super_powers_title,super_powers,highlights_title,highlights,leadership_title,leadership_items,expertise_title,expertise_items,how_i_use_ai_title,how_i_use_ai_items,process_title,process_subheading,process_items,certifications_title,certifications_items,tools_title,tools_categories,section_order';
+  const read = async (label, query) => {
+    try {
+      const { data, error } = await query;
+      if (!error) return data;
+      console.warn(`⚠️ Public ${label} unavailable: ${error.message}`);
+    } catch (error) {
+      console.warn(`⚠️ Public ${label} unavailable: ${error.message}`);
     }
-    ({ data, error } = await q);
-    profile = await fetchProfileForLlms(supabase, ownerId);
-  } else {
-    ({ data, error } = await supabase.rpc('get_projects_public'));
-    profile = await fetchProfileForLlms(supabase, ownerId);
-  }
-
-  if (error) {
-    console.warn('⚠️ Sitemap: Supabase public projects query failed:', error.message);
-    return { projects: [], profile, verified: false };
-  }
-
-  const out = [];
-  for (const row of data || []) {
-    const slug = slugify(row.title);
-    if (!slug) continue;
-    if (isTslim(slug) && ownerId && row.user_id !== ownerId) continue;
-    out.push({
-      ...projectContent(row),
-      slug,
-      lastmod:
-        typeof row.updated_at === 'string' && row.updated_at
-          ? row.updated_at.split('T')[0]
-          : null,
-    });
-  }
-  return { projects: out, profile, verified: Array.isArray(data) };
-}
-
-async function fetchPublishedWritingFromSupabase() {
-  const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const publicKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY;
-  const key = serviceKey || publicKey;
-  if (!url || !key) {
-    return [];
-  }
-
-  const { createClient } = require('@supabase/supabase-js');
-  const supabase = createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
-  const ownerId =
-    process.env.VITE_PUBLIC_PORTFOLIO_OWNER_ID || process.env.SUPABASE_PORTFOLIO_OWNER_ID || '';
-
-  let data;
-  let error;
-  if (serviceKey) {
-    let q = supabase
-      .from('writing_posts')
-      .select('slug, title, excerpt, hero_image, published_at, updated_at, blocks')
-      .eq('published', true)
-      .order('sort_order', { ascending: false, nullsFirst: false });
-    if (ownerId) {
-      q = q.eq('user_id', ownerId);
-    }
-    ({ data, error } = await q);
-  } else {
-    ({ data, error } = await supabase.rpc('get_writing_posts_public', {
-      p_owner_id: ownerId || '7cd2752f-93c5-46e6-8535-32769fb10055',
-    }));
-  }
-
-  if (error) {
-    console.warn('⚠️ Sitemap: Supabase writing posts query failed:', error.message);
-    return [];
-  }
-
-  const out = [];
-  for (const row of data || []) {
-    const slug = String(row.slug || '').trim();
-    if (!slug) continue;
-    out.push({
-      slug,
-      title: row.title,
-      excerpt: typeof row.excerpt === 'string' ? row.excerpt.trim() : '',
-      heroImage: typeof row.hero_image === 'string' ? row.hero_image.trim() : '',
-      publishedAt:
-        typeof row.published_at === 'string' && row.published_at ? row.published_at : null,
-      blocks: row.blocks,
-      lastmod:
-        typeof row.updated_at === 'string' && row.updated_at
-          ? row.updated_at.split('T')[0]
-          : null,
-    });
-  }
-  return out;
-}
-
-function mergeWritingEntries(writingEntries) {
-  return writingEntries.map((e) => ({
-    slug: e.slug,
-    path: `/writing/${e.slug}`,
-    title: e.title,
-    description: e.excerpt || '',
-    heroImage: e.heroImage || '',
-    publishedAt: e.publishedAt || null,
-    blocks: e.blocks,
-    lastmod: e.lastmod,
-  }));
+    return null;
+  };
+  const [projects, posts, profile, pageVisibility] = await Promise.all([
+    read('projects', supabase.rpc('get_projects_public')),
+    read('writing', supabase.rpc('get_writing_posts_public', { p_owner_id: owner })),
+    read('profile', supabase.from('profiles').select(profileFields).eq('id', owner).maybeSingle()),
+    read('page visibility', supabase.from('page_visibility')
+      .select('about,contact,writing,writing_index_content').eq('user_id', owner).maybeSingle()),
+  ]);
+  return {
+    projects: Array.isArray(projects) ? projects.filter((row) => row.user_id === owner) : null,
+    writingPosts: posts,
+    profile,
+    pageVisibility,
+  };
 }
 
 function excerptFromWritingBlocks(blocks) {
   if (!Array.isArray(blocks)) return '';
   const prose = blocks
-    .filter((b) => b && b.type === 'prose' && b.visible !== false)
+    .filter((b) => b && b.type === 'prose' && b.visible === true)
     .map((b) => String(b.content || ''))
     .join('\n\n');
   return truncateForLlms(stripHtml(prose.replace(/[#>*_\[\]()!`~-]/g, ' ')), 900);
@@ -353,8 +185,8 @@ function excerptFromWritingBlocks(blocks) {
 function selectTslimProject(liveProjects, snapshotProjects, { verified, snapshotMode }) {
   if (!snapshotMode && !verified) return null;
   const rows = snapshotMode ? snapshotProjects : liveProjects;
-  const exact = rows.find((row) => slugify(row.title) === TSLIM_SLUG);
-  const legacy = snapshotMode ? rows.find((row) => isTslim(slugify(row.title))) : undefined;
+  const exact = rows.find((row) => (row.slug || slugify(row.title)) === TSLIM_SLUG);
+  const legacy = snapshotMode ? rows.find((row) => isTslim(row.slug || slugify(row.title))) : undefined;
   const project = exact ?? legacy;
   if (project?.published !== true || project.requiresPassword !== false) return null;
 
@@ -366,32 +198,24 @@ function selectTslimProject(liveProjects, snapshotProjects, { verified, snapshot
   };
 }
 
-function mergeProjectEntries(supabaseEntries, localProjects, tslimProject) {
-  const bySlug = new Map();
-  for (const e of Array.isArray(supabaseEntries) ? supabaseEntries : []) {
-    if (isTslim(e.slug)) continue;
-    bySlug.set(e.slug, {
-      path: `/project/${e.slug}`,
-      title: e.title,
-      description: e.description || '',
-      caseStudyContent: e.caseStudyContent || '',
-      lastmod: e.lastmod,
-    });
+function mergeProjectEntries(rows, tslimProject, snapshotMode = false) {
+  const candidates = new Map();
+  for (const row of rows) {
+    const slug = row.slug || slugify(row.title);
+    const canonical = canonicalProjectSlug(slug);
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(canonical) || isTslim(slug)) continue;
+    // The enterprise rename also changed the public copy. Only publish the
+    // current live row under that title. Snapshot builds use their own content.
+    if (slug !== canonical && slug !== 'skype-for-android-skype-qik-' && !snapshotMode) continue;
+    if (!candidates.has(canonical) || slug === canonical) candidates.set(canonical, row);
   }
-  const now = new Date().toISOString().split('T')[0];
-  for (const p of Array.isArray(localProjects) ? localProjects : []) {
-    const slug = slugify(p.title);
-    if (!slug || isTslim(slug) || bySlug.has(slug)) continue;
-    bySlug.set(slug, {
-      path: `/project/${slug}`,
-      title: p.title,
-      description: p.description || '',
-      caseStudyContent: p.caseStudyContent || '',
-      lastmod: now,
-    });
+  const entries = new Map();
+  for (const [slug, row] of candidates) {
+    if (row.published !== true || row.requiresPassword !== false) continue;
+    entries.set(slug, { ...row, path: `/project/${slug}`, prerenderedBody: renderCaseStudyBody(row) });
   }
-  if (tslimProject) bySlug.set(TSLIM_SLUG, tslimProject);
-  return [...bySlug.values()];
+  if (tslimProject) entries.set(TSLIM_SLUG, tslimProject);
+  return [...entries.values()];
 }
 
 function identityLinks(baseUrl, profile) {
@@ -423,7 +247,7 @@ function identityLinks(baseUrl, profile) {
   return links;
 }
 
-function generateLlmsTxt(baseUrl, projectEntries, profile, writingEntries = []) {
+function generateLlmsTxt(baseUrl, projectEntries, profile, writingEntries, pages) {
   const reviewed = new Date().toISOString().split('T')[0];
   const lines = [
     `# ${DEFAULT_AUTHOR} — AI product design portfolio`,
@@ -432,26 +256,9 @@ function generateLlmsTxt(baseUrl, projectEntries, profile, writingEntries = []) 
     '',
     '## Primary pages',
     '',
-    llmsLinkLine(
-      'Home',
-      `${baseUrl}/`,
-      'Featured case studies, positioning, and portfolio overview.',
-    ),
-    llmsLinkLine(
-      'About',
-      `${baseUrl}/about`,
-      'Career background, expertise areas, design philosophy, and resume.',
-    ),
-    llmsLinkLine(
-      'Contact',
-      `${baseUrl}/contact`,
-      'Email and channels for collaboration, consulting, or speaking.',
-    ),
-    llmsLinkLine(
-      'Writing',
-      `${baseUrl}/writing`,
-      'Essays on enterprise AI, product design, and shipping trustworthy agent experiences.',
-    ),
+    ...pages.filter((page) => !page.noindex).map((page) =>
+      llmsLinkLine(page.path === '/' ? 'Home' : page.title, `${baseUrl}${page.path}`,
+        metadataForRoute(page, baseUrl).description)),
     '',
     '## Writing',
     '',
@@ -466,9 +273,7 @@ function generateLlmsTxt(baseUrl, projectEntries, profile, writingEntries = []) 
       lines.push(llmsLinkLine(post.title, url, description));
     }
   } else {
-    lines.push(
-      `- Writing posts are published at \`${baseUrl}/writing/{slug}\` when Supabase writing data is available.`,
-    );
+    lines.push('_No published writing posts were available at build time._');
   }
 
   lines.push(
@@ -486,9 +291,7 @@ function generateLlmsTxt(baseUrl, projectEntries, profile, writingEntries = []) 
       lines.push(llmsLinkLine(project.title, url, description));
     }
   } else {
-    lines.push(
-      `- Case studies are published at \`${baseUrl}/project/{slug}\` after deploy when Supabase project data is available.`,
-    );
+    lines.push('_No published case studies were available at build time._');
   }
 
   lines.push(
@@ -523,7 +326,7 @@ function generateLlmsTxt(baseUrl, projectEntries, profile, writingEntries = []) 
   return lines.join('\n');
 }
 
-function generateLlmsFullTxt(baseUrl, projectEntries, profile, writingEntries = []) {
+function generateLlmsFullTxt(baseUrl, projectEntries, profile, writingEntries, pages) {
   const reviewed = new Date().toISOString().split('T')[0];
   const lines = [
     `# ${DEFAULT_AUTHOR} — Expanded portfolio index`,
@@ -536,26 +339,9 @@ function generateLlmsFullTxt(baseUrl, projectEntries, profile, writingEntries = 
     '',
     '## Primary pages',
     '',
-    llmsLinkLine(
-      'Home',
-      `${baseUrl}/`,
-      'Featured case studies, positioning, and portfolio overview.',
-    ),
-    llmsLinkLine(
-      'About',
-      `${baseUrl}/about`,
-      'Career background, expertise areas, design philosophy, and resume.',
-    ),
-    llmsLinkLine(
-      'Contact',
-      `${baseUrl}/contact`,
-      'Email and channels for collaboration, consulting, or speaking.',
-    ),
-    llmsLinkLine(
-      'Writing',
-      `${baseUrl}/writing`,
-      'Essays on enterprise AI, product design, and agent UX.',
-    ),
+    ...pages.filter((page) => !page.noindex).map((page) =>
+      llmsLinkLine(page.path === '/' ? 'Home' : page.title, `${baseUrl}${page.path}`,
+        metadataForRoute(page, baseUrl).description)),
     '',
     '## Writing',
     '',
@@ -620,42 +406,15 @@ function generateLlmsFullTxt(baseUrl, projectEntries, profile, writingEntries = 
   return lines.join('\n');
 }
 
-function getSitemapRoutes(projectEntries, writingEntries = []) {
-  const staticPaths = [
-    { path: '/', priority: '1.0', changefreq: 'weekly', lastmod: null },
-    { path: '/about', priority: '0.8', changefreq: 'monthly', lastmod: null },
-    { path: '/contact', priority: '0.7', changefreq: 'monthly', lastmod: null },
-    { path: '/writing', priority: '0.8', changefreq: 'weekly', lastmod: null, title: 'Writing' },
-  ];
-
-  const now = new Date().toISOString().split('T')[0];
-  const projectPaths = projectEntries.map((e) => ({
-    path: e.path,
-    title: e.title,
-    description: e.description || '',
-    prerenderedBody: e.prerenderedBody,
-    priority: '0.9',
-    changefreq: 'monthly',
-    lastmod: e.lastmod || now,
+function getContentRoutes(projectEntries, writingEntries) {
+  const targets = [...projectEntries, ...writingEntries];
+  const projectRoutes = projectEntries.map((entry) => ({
+    ...entry, priority: '0.9', changefreq: 'monthly',
   }));
-
-  const writingPaths = writingEntries.map((e) => ({
-    path: e.path,
-    slug: e.slug,
-    title: e.title,
-    description: e.description || '',
-    heroImage: e.heroImage || '',
-    optimizedOgImage: e.optimizedOgImage || '',
-    ogImageWidth: e.ogImageWidth || null,
-    ogImageHeight: e.ogImageHeight || null,
-    publishedAt: e.publishedAt || null,
-    blocks: e.blocks,
-    priority: '0.7',
-    changefreq: 'monthly',
-    lastmod: e.lastmod || now,
+  const writingRoutes = writingEntries.map((entry) => ({
+    ...entry, prerenderedBody: writingBody(entry.blocks, targets), priority: '0.7', changefreq: 'monthly',
   }));
-
-  return [...staticPaths, ...writingPaths, ...projectPaths];
+  return [...projectRoutes, ...writingRoutes];
 }
 
 function generateSitemap(baseUrl, routes) {
@@ -779,9 +538,11 @@ function metadataForRoute(route, baseUrl) {
     };
     return meta;
   }
-  const projectTitle = route.title || 'Case Study';
-  const description = (route.path === TSLIM_PATH && route.description) ||
-    `Case study from ${DEFAULT_AUTHOR}'s AI product design portfolio: ${projectTitle}.`;
+  const projectTitle = route.title || DEFAULT_AUTHOR;
+  const description = route.description ||
+    (route.path.startsWith('/project/')
+      ? `Case study from ${DEFAULT_AUTHOR}'s product design portfolio: ${projectTitle}.`
+      : HOME_DESCRIPTION);
   return {
     title: `${projectTitle} · ${DEFAULT_AUTHOR}`,
     ogTitle: projectTitle,
@@ -789,7 +550,7 @@ function metadataForRoute(route, baseUrl) {
     ogDescription: description,
     canonical: `${baseUrl}${route.path}`,
     ogImage: defaultOgImage,
-    ogType: route.prerenderedBody !== undefined ? 'article' : undefined,
+    ogType: route.path.startsWith('/project/') && route.prerenderedBody !== undefined ? 'article' : undefined,
   };
 }
 
@@ -896,14 +657,17 @@ function htmlForRoute(baseHtml, route, baseUrl) {
     `<meta name="twitter:image" content="${ogImage}" />`,
   );
 
+  if (route.path === '/_spa.html') html = html.replace(/<link\s+rel=["']canonical["'][^>]*>/i, '');
   if (route.noindex) {
     html = upsertTag(html, /<meta\s+name=["']robots["'][^>]*>/i,
-      '<meta name="robots" content="noindex, follow" data-unverified-project />');
+      `<meta name="robots" content="noindex, follow" data-unverified-project="${escapeHtmlAttr(route.path)}" />`);
   }
   if (route.prerenderedBody !== undefined) {
-    const article = `<main><article class="prerendered-case-study"><h1>${ogTitle}</h1>\n<p>${description}</p>\n${route.prerenderedBody}</article></main>`;
+    const pageHeading = escapeHtmlAttr(route.title || meta.ogTitle);
+    const intro = route.path.startsWith('/project/') || route.path.startsWith('/writing/') ? `<p>${description}</p>\n` : '';
+    const article = `<main><article class="prerendered-case-study"><h1>${pageHeading}</h1>\n${intro}${route.prerenderedBody}</article></main>`;
     html = html.replace(/<div id="root"><\/div>/, () => `<div id="root">${article}</div>`);
-    const schemas = [
+    const schemas = meta.ogType === 'article' ? [
       {
         '@context': 'https://schema.org',
         '@type': 'Article',
@@ -912,21 +676,26 @@ function htmlForRoute(baseHtml, route, baseUrl) {
         url: meta.canonical,
         mainEntityOfPage: meta.canonical,
         author: { '@id': `${baseUrl}/#person` },
+        ...(meta.publishedTime && { datePublished: meta.publishedTime }),
+        ...(route.lastmod && { dateModified: route.lastmod }),
       },
       {
         '@context': 'https://schema.org',
         '@type': 'BreadcrumbList',
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: 'Home', item: `${baseUrl}/` },
-          { '@type': 'ListItem', position: 2, name: meta.ogTitle, item: meta.canonical },
+          ...(route.path.startsWith('/writing/') ? [
+            { '@type': 'ListItem', position: 2, name: 'Writing', item: `${baseUrl}/writing` },
+          ] : []),
+          { '@type': 'ListItem', position: route.path.startsWith('/writing/') ? 3 : 2, name: meta.ogTitle, item: meta.canonical },
         ],
       },
-    ];
+    ] : [];
     const schemaHtml = schemas.map((schema) => {
       const json = JSON.stringify(schema).replace(/</g, '\\u003c');
-      return `<script type="application/ld+json" data-prerendered-case-study>${json}</script>`;
+      return `<script type="application/ld+json" data-prerendered-case-study="${escapeHtmlAttr(route.path)}">${json}</script>`;
     }).join('\n');
-    html = html.replace('</head>', () => `<style>
+    html = html.replace('</head>', () => `<style data-portfolio-prerender>
       .prerendered-case-study { width: min(100% - 2rem, 46rem); margin: 3rem auto; line-height: 1.65; }
       .prerendered-case-study h1 { font-size: 2rem; }
       .prerendered-case-study h2 { font-size: 1.5rem; margin-top: 2rem; }
@@ -934,6 +703,8 @@ function htmlForRoute(baseHtml, route, baseUrl) {
       .prerendered-case-study p, .prerendered-case-study ul, .prerendered-case-study ol { margin: 0.75rem 0; }
       .prerendered-case-study ul { list-style: disc; padding-left: 1.5rem; }
       .prerendered-case-study ol { list-style: decimal; padding-left: 1.5rem; }
+      .prerendered-case-study a { text-decoration: underline; }
+      .prerendered-case-study img { max-width: 100%; height: auto; }
     </style>\n${schemaHtml}\n</head>`);
   }
   return html;
@@ -946,8 +717,14 @@ function writeStaticRouteHtml(routes, baseUrl) {
     return;
   }
 
-  const baseHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+  const baseHtml = fs.readFileSync(indexHtmlPath, 'utf8')
+    .replace(/<main><article class="prerendered-case-study">[\s\S]*?<\/article><\/main>/, '')
+    .replace(/<style data-portfolio-prerender>[\s\S]*?<\/style>\n/, '');
   for (const route of routes) {
+    if (route.path === '/_spa.html') {
+      fs.writeFileSync(path.join(distDir, '_spa.html'), htmlForRoute(baseHtml, route, baseUrl), 'utf8');
+      continue;
+    }
     if (route.path === '/') {
       fs.writeFileSync(indexHtmlPath, htmlForRoute(baseHtml, route, baseUrl), 'utf8');
       continue;
@@ -960,63 +737,51 @@ function writeStaticRouteHtml(routes, baseUrl) {
   console.log(`✅ Generated ${routes.length} static HTML route(s) with route-specific canonical URLs`);
 }
 
-async function main() {
-  const baseUrl = (process.env.SITE_URL || 'https://www.bureson.com').replace(/\/+$/, '');
-  const { projects: fromDb, profile, verified } = await fetchPublishedSlugsFromSupabase();
-  let writingFromDb = await fetchPublishedWritingFromSupabase();
-  if (!writingFromDb.length) {
-    const fromSnapshot = loadSnapshotWriting();
-    if (fromSnapshot.length) {
-      console.warn('⚠️ Sitemap: using published snapshot writing posts');
-      writingFromDb = fromSnapshot;
-    } else {
-    console.warn('⚠️ Sitemap: using fallback writing posts for static HTML and sitemap');
-    writingFromDb = FALLBACK_WRITING_POSTS.map((post) => ({
-      ...post,
-      heroImage: '',
-      blocks: null,
-      lastmod: null,
-    }));
+function removeWithdrawnRouteHtml(routes, sitemapPath) {
+  if (!fs.existsSync(sitemapPath)) return;
+  const active = new Set(routes.map(({ path }) => path));
+  const oldSitemap = fs.readFileSync(sitemapPath, 'utf8');
+  for (const [, routePath] of oldSitemap.matchAll(/<loc>https?:\/\/[^/<]+(\/(?:project|writing)\/[a-z0-9-]+)<\/loc>/gi)) {
+    if (active.has(routePath)) continue;
+    const htmlPath = path.join(distDir, routePath.slice(1), 'index.html');
+    if (fs.existsSync(htmlPath) && fs.readFileSync(htmlPath, 'utf8').includes('class="prerendered-case-study"')) {
+      fs.unlinkSync(htmlPath);
     }
   }
-  const localProjects = loadLocalProjects();
-  const tslimProject = selectTslimProject(fromDb, loadSnapshotProjects({ includeUnavailable: true }), {
-    verified,
-    snapshotMode: process.env.VITE_FORCE_PUBLISHED_SNAPSHOT === 'true',
+}
+
+async function main() {
+  const baseUrl = (process.env.SITE_URL || 'https://www.bureson.com').replace(/\/+$/, '');
+  const snapshotMode = process.env.VITE_FORCE_PUBLISHED_SNAPSHOT === 'true';
+  const content = snapshotMode ? loadPublishedSnapshot() : await fetchPublicContent();
+  if (process.env.VERCEL_ENV === 'production' && !Array.isArray(content.projects)) {
+    throw new Error('Could not verify published projects for the production build.');
+  }
+  const profile = content.profile || {};
+  const visibility = content.pageVisibility;
+  const projectRows = (content.projects || []).map(projectContent);
+  const tslimProject = selectTslimProject(projectRows, projectRows, {
+    verified: Array.isArray(content.projects), snapshotMode,
   });
-  const projectEntries = mergeProjectEntries(fromDb, localProjects, tslimProject);
-  const writingEntries = mergeWritingEntries(writingFromDb);
+  const projectEntries = mergeProjectEntries(projectRows, tslimProject, snapshotMode);
+  const writingEntries = visibility?.writing === true
+    ? (content.writingPosts || []).map(writingContent).filter(Boolean)
+    : [];
+
   await optimizeWritingOgImages(writingEntries, baseUrl, distDir, ensureDir);
-  const routes = getSitemapRoutes(projectEntries, writingEntries);
-
-  if (fromDb.length) {
-    console.log(`✅ Sitemap: ${fromDb.length} published project URL(s) from Supabase`);
-  } else {
-    console.log(
-      'ℹ️ Sitemap: no Supabase project rows (set Supabase env vars for production project URLs)',
-    );
-  }
-
-  if (writingFromDb.length) {
-    console.log(`✅ Sitemap: ${writingFromDb.length} published writing URL(s) from Supabase`);
-  }
+  const pages = publicPageRoutes(profile, visibility, projectEntries, writingEntries);
+  const detailRoutes = getContentRoutes(projectEntries, writingEntries);
+  const routes = [...pages.filter((page) => !page.noindex), ...detailRoutes];
+  const llmsProfile = { resumeUrl: visibility?.about === true || visibility?.contact === true ? profile.resume_url : '' };
 
   ensureDir(distDir);
-  fs.writeFileSync(path.join(distDir, 'sitemap.xml'), generateSitemap(baseUrl, routes));
+  const sitemapPath = path.join(distDir, 'sitemap.xml');
+  removeWithdrawnRouteHtml(routes, sitemapPath);
+  fs.writeFileSync(sitemapPath, generateSitemap(baseUrl, routes));
   fs.writeFileSync(path.join(distDir, 'robots.txt'), generateRobots(baseUrl));
-  fs.writeFileSync(
-    path.join(distDir, 'llms.txt'),
-    generateLlmsTxt(baseUrl, projectEntries, profile, writingEntries),
-  );
-  fs.writeFileSync(
-    path.join(distDir, 'llms-full.txt'),
-    generateLlmsFullTxt(baseUrl, projectEntries, profile, writingEntries),
-  );
-  const htmlRoutes = tslimProject ? routes : [
-    ...routes,
-    { path: TSLIM_PATH, title: 'Case Study', noindex: true },
-  ];
-  writeStaticRouteHtml(htmlRoutes, baseUrl);
+  fs.writeFileSync(path.join(distDir, 'llms.txt'), generateLlmsTxt(baseUrl, projectEntries, llmsProfile, writingEntries, pages));
+  fs.writeFileSync(path.join(distDir, 'llms-full.txt'), generateLlmsFullTxt(baseUrl, projectEntries, llmsProfile, writingEntries, pages));
+  writeStaticRouteHtml([...pages, ...detailRoutes, { path: '/_spa.html', noindex: true }], baseUrl);
   console.log('✅ Generated sitemap.xml, robots.txt, llms.txt, and llms-full.txt');
 }
 
@@ -1027,4 +792,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { selectTslimProject, mergeProjectEntries, htmlForRoute };
+module.exports = { selectTslimProject, mergeProjectEntries, htmlForRoute, getContentRoutes };

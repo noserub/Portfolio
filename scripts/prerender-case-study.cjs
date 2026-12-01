@@ -1,6 +1,19 @@
 const MarkdownIt = require('markdown-it');
 
 const markdown = new MarkdownIt({ html: false });
+
+function renderSections(tokens, headingOffset) {
+  for (const token of tokens) {
+    if (token.type === 'heading_open' || token.type === 'heading_close') {
+      token.tag = `h${Math.min(6, Number(token.tag.slice(1)) + headingOffset)}`;
+    }
+  }
+  return markdown.renderer.render(tokens, markdown.options, {});
+}
+
+function renderMarkdown(content, headingOffset = 1) {
+  return renderSections(markdown.parse(typeof content === 'string' ? content : '', {}), headingOffset);
+}
 const sidebars = {
   atGlance: { title: 'At a glance', legacyTitles: ['at a glance', 'sidebar 1', 'tools', 'tech stack'], hide: 'hideAtAGlance' },
   impact: { title: 'Impact', legacyTitles: ['impact', 'sidebar 2'], hide: 'hideImpact' },
@@ -29,27 +42,18 @@ function renderCaseStudyBody({ caseStudyContent, caseStudySidebars, sectionPosit
     destination.push(token);
   }
 
-  function renderSections(sectionTokens, headingOffset) {
-    for (const token of sectionTokens) {
-      if (token.type === 'heading_open' || token.type === 'heading_close') {
-        token.tag = `h${Math.min(6, Number(token.tag.slice(1)) + headingOffset)}`;
-      }
-    }
-    return markdown.renderer.render(sectionTokens, markdown.options, {});
-  }
-
   const sidebarHtml = Object.entries(sidebars).map(([key, config]) => {
     const sidebar = caseStudySidebars?.[key];
     if (sidebar?.hidden || sectionPositions?.[config.hide]) return '';
-    const sidebarTokens = sidebar?.content
+    const sidebarTokens = typeof sidebar?.content === 'string' && sidebar.content.trim()
       ? markdown.parse(sidebar.content, {})
       : legacySidebars.get(key);
     if (!sidebarTokens?.length) return '';
-    const title = markdown.utils.escapeHtml(sidebar?.title || config.title);
+    const title = markdown.utils.escapeHtml(typeof sidebar?.title === 'string' && sidebar.title || config.title);
     return `<section><h2>${title}</h2>\n${renderSections(sidebarTokens, 2)}</section>\n`;
   }).join('');
 
   return sidebarHtml + renderSections(body, 1);
 }
 
-module.exports = { renderCaseStudyBody };
+module.exports = { renderCaseStudyBody, renderMarkdown };
